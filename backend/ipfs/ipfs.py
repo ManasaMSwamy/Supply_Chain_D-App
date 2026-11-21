@@ -1,0 +1,202 @@
+import os
+import json
+import hashlib
+import logging
+import requests
+from typing import Union, Dict, Any, Optional
+from dotenv import load_dotenv
+
+from ..models.batch import Batch
+
+# Load env variables
+base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+dotenv_path = os.path.join(base_dir, ".env")
+if os.path.exists(dotenv_path):
+    load_dotenv(dotenv_path)
+
+logger = logging.getLogger("ipfs_service")
+
+# Configurations
+IPFS_GATEWAY = os.getenv("IPFS_GATEWAY", "https://ipfs.io/ipfs/")
+IPFS_API_URL = os.getenv("IPFS_API_URL", "http://localhost:5001/api/v0")
+PINATA_API_KEY = os.getenv("PINATA_API_KEY")
+PINATA_SECRET_API_KEY = os.getenv("PINATA_SECRET_API_KEY")
+
+
+def upload_json(data: dict) -> str:
+    """
+    Upload a JSON object to IPFS.
+    Returns the CID of the uploaded JSON document.
+    Raises RuntimeError if IPFS is unavailable.
+    """
+    json_bytes = json.dumps(data, sort_keys=True).encode('utf-8')
+
+    # Try local IPFS node
+    if IPFS_API_URL:
+        try:
+            files = {'file': json_bytes}
+            response = requests.post(f"{IPFS_API_URL}/add", files=files, timeout=5)
+            if response.status_code == 200:
+                cid = response.json().get("Hash")
+                if cid:
+                    logger.info(f"Successfully uploaded JSON to local IPFS. CID: {cid}")
+                    return cid
+        except Exception as e:
+            logger.debug(f"Local IPFS daemon upload failed: {e}")
+
+    # Try Pinata pinning service if credentials exist
+    if PINATA_API_KEY and PINATA_SECRET_API_KEY:
+        try:
+            url = "https://api.pinata.cloud/pinning/pinJSONToIPFS"
+            headers = {
+                "pinata_api_key": PINATA_API_KEY,
+                "pinata_secret_api_key": PINATA_SECRET_API_KEY,
+                "Content-Type": "application/json"
+            }
+            response = requests.post(url, json={"pinataContent": data}, headers=headers, timeout=10)
+            if response.status_code == 200:
+                cid = response.json().get("IpfsHash")
+                if cid:
+                    logger.info(f"Successfully uploaded JSON to Pinata. CID: {cid}")
+                    return cid
+        except Exception as e:
+            logger.warning(f"Pinata IPFS upload failed: {e}")
+
+    raise RuntimeError(
+        "IPFS is unavailable. Ensure the local IPFS daemon is running at "
+        f"{IPFS_API_URL} or Pinata credentials are configured."
+    )
+
+
+def upload_report(file_bytes: bytes, filename: str) -> str:
+    """
+    Upload raw report file bytes to IPFS.
+    Returns the CID of the uploaded file.
+    Raises RuntimeError if IPFS is unavailable.
+    """
+    # Try local IPFS node
+    if IPFS_API_URL:
+        try:
+            files = {'file': (filename, file_bytes)}
+            response = requests.post(f"{IPFS_API_URL}/add", files=files, timeout=5)
+            if response.status_code == 200:
+                cid = response.json().get("Hash")
+                if cid:
+                    logger.info(f"Successfully uploaded report {filename} to local IPFS. CID: {cid}")
+                    return cid
+        except Exception as e:
+            logger.debug(f"Local IPFS daemon report upload failed: {e}")
+
+    # Try Pinata pinning service if credentials exist
+    if PINATA_API_KEY and PINATA_SECRET_API_KEY:
+        try:
+            url = "https://api.pinata.cloud/pinning/pinFileToIPFS"
+            headers = {
+                "pinata_api_key": PINATA_API_KEY,
+                "pinata_secret_api_key": PINATA_SECRET_API_KEY
+            }
+            files = {
+                'file': (filename, file_bytes)
+            }
+            response = requests.post(url, files=files, headers=headers, timeout=15)
+            if response.status_code == 200:
+                cid = response.json().get("IpfsHash")
+                if cid:
+                    logger.info(f"Successfully uploaded report {filename} to Pinata. CID: {cid}")
+                    return cid
+        except Exception as e:
+            logger.warning(f"Pinata IPFS report upload failed: {e}")
+
+    raise RuntimeError(
+        "IPFS is unavailable. Ensure the local IPFS daemon is running at "
+        f"{IPFS_API_URL} or Pinata credentials are configured."
+    )
+
+
+def upload_file(file_bytes: bytes, filename: str) -> str:
+    """
+    Upload raw file bytes to IPFS.
+    Returns the CID of the uploaded file.
+    """
+    return upload_report(file_bytes, filename)
+
+
+def get_file(cid: str) -> bytes:
+    """
+    Fetch file bytes from IPFS using CID.
+    Raises FileNotFoundError if the CID cannot be resolved.
+    """
+    # Try local IPFS node gateway/cat API
+    if IPFS_API_URL:
+        try:
+            response = requests.post(f"{IPFS_API_URL}/cat", params={"arg": cid}, timeout=5)
+            if response.status_code == 200:
+                return response.content
+            logger.warning(f"Local IPFS daemon returned status {response.status_code} for CID {cid}")
+        except Exception as e:
+            logger.debug(f"Local IPFS daemon fetch failed: {e}")
+
+    # Try public IPFS gateway
+    if IPFS_GATEWAY:
+        try:
+            gateway_url = f"{IPFS_GATEWAY.rstrip('/')}/{cid}"
+            response = requests.get(gateway_url, timeout=10)
+            if response.status_code == 200:
+                return response.content
+        except Exception as e:
+            logger.warning(f"Public IPFS gateway fetch failed: {e}")
+
+    raise FileNotFoundError(
+        f"Content for CID {cid} could not be retrieved from IPFS gateways. "
+        "Verify the CID exists and the IPFS daemon is running."
+    )
+
+
+def verify_hash(cid: str, original_data_or_hash: Union[bytes, str]) -> bool:
+    """
+    Verify if the content referenced by the CID matches the original data or expected SHA-256 hash.
+    original_data_or_hash can be the raw bytes, a string, or a hex-encoded sha256 hash.
+    """
+    try:
+        content = get_file(cid)
+    except Exception as e:
+        logger.error(f"Failed to fetch content for verification: {e}")
+        return False
+
+    # Calculate SHA-256 of the fetched content
+    content_sha256 = hashlib.sha256(content).hexdigest()
+
+    # Compare
+    if isinstance(original_data_or_hash, bytes):
+        expected_sha256 = hashlib.sha256(original_data_or_hash).hexdigest()
+        return content_sha256 == expected_sha256
+    elif isinstance(original_data_or_hash, str):
+        # Could be a string payload, or a hex-encoded hash
+        if len(original_data_or_hash) == 64 and all(c in '0123456789abcdefABCDEF' for c in original_data_or_hash):
+            return content_sha256.lower() == original_data_or_hash.lower()
+        else:
+            expected_sha256 = hashlib.sha256(original_data_or_hash.encode('utf-8')).hexdigest()
+            return content_sha256 == expected_sha256
+
+    return False
+
+
+def store_cid_in_db(db_session, batch_id: str, cid: str) -> bool:
+    """
+    Store the IPFS CID in the database under the given batch_id.
+    """
+    try:
+        batch = db_session.query(Batch).filter(Batch.id == batch_id).first()
+        if not batch:
+            logger.error(f"Batch with ID {batch_id} not found in database.")
+            return False
+
+        batch.ipfs_hash = cid
+        db_session.commit()
+        db_session.refresh(batch)
+        logger.info(f"Stored IPFS CID {cid} in database for batch {batch_id}.")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to store IPFS CID in database: {e}")
+        db_session.rollback()
+        return False

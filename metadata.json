@@ -1,0 +1,6 @@
+{
+  "name": "SupplyChain D-App",
+  "description": "Blockchain-Based Smart Pharmaceutical Supply Chain Monitoring and Predictive Redistribution System",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

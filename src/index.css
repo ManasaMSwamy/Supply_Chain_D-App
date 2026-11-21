@@ -1,0 +1,28 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+/* ==========================================================================
+   SupplyChain D-App — original operational theme (restored)
+   --------------------------------------------------------------------------
+   VISUAL THEME ONLY.
+
+   The application is styled entirely with the stock Tailwind v4 design
+   tokens that its existing components already reference: dark slate
+   surfaces (#070b14 / #0a0f1d canvas and panels), light slate text,
+   emerald / teal primary accents and amber / rose / blue status tinting.
+
+   This stylesheet therefore only carries the webfont import and the
+   Inter / JetBrains Mono font tokens. Nothing is re-pointed here, so the
+   original colours, backgrounds, borders, buttons, cards, sidebar,
+   headers, status colours and contrast are exactly as they were before
+   the Emerald Green + Deep Navy restyle.
+
+   All animations are untouched: the Tailwind animate-spin / animate-ping /
+   animate-pulse / animate-bounce utilities resolve to Tailwind's own
+   keyframes, and the component-level motion transitions are unaffected.
+   ========================================================================== */
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}

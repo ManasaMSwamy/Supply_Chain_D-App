@@ -1,0 +1,54 @@
+== Step 1: Compiling contracts/SupplyChain.sol ==
+  Compiled OK. Contract: contracts/SupplyChain.sol:SupplyChain
+  ABI entries: 17
+  Bytecode length: 24104
+
+== Step 2: Connecting to Ganache ==
+
+== Step 3: Verifying chain ID ==
+  Chain ID: 1337
+
+== Step 4: Verifying deployer account ==
+  Ganache accounts: 10
+  Deployer: 0x90a1f16a601d48f89b496cc4f6dc7c81cdeacb05
+  Balance: 999.994598994 ETH
+
+== Step 5&6: Deploying SupplyChain ==
+  Estimated gas: 2652697
+  Sending deployment transaction (nonce 2)...
+  Deployment tx hash: 0x2b4fffd29e33860896aa9ca4d7cf11c8444a8bf8313af349c09c5858b0a882be
+  Waiting for receipt...
+  Receipt status: 1
+  Contract address: 0x41bea8285Da277A87Ba33B0b0852B313A023affc
+  Block number: 3
+  Gas used: 2652697
+
+== Step 8: Verifying owner() ==
+  owner() returned: 0x90a1F16a601D48f89B496cc4f6dc7C81CdeACb05
+  owner() == deployer: TRUE
+
+== Step 9: Approving manufacturer ==
+  Approve tx hash: 0x9c7c36c7920a962b4dd54023f7c89c6715a4712d196dfb01f0bbf214f75de9b5
+  Approve receipt status: 1
+
+== Step 11: Verifying approvedManufacturers ==
+  approvedManufacturers(0xed184707028da9d79eced645fcfdcca2d1e80cfd) = True
+
+== Step 12&13: Updating .env ==
+  .env updated: CONTRACT_ADDRESS=0x41bea8285Da277A87Ba33B0b0852B313A023affc
+
+============================================================
+DEPLOYMENT SUCCESS
+============================================================
+RPC: http://127.0.0.1:8545
+Chain ID: 1337
+Deployer: 0x90a1f16a601d48f89b496cc4f6dc7c81cdeacb05
+Manufacturer (approved): 0xed184707028da9d79eced645fcfdcca2d1e80cfd
+Contract address: 0x41bea8285Da277A87Ba33B0b0852B313A023affc
+Deployment tx hash: 0x2b4fffd29e33860896aa9ca4d7cf11c8444a8bf8313af349c09c5858b0a882be
+Approval tx hash: 0x9c7c36c7920a962b4dd54023f7c89c6715a4712d196dfb01f0bbf214f75de9b5
+Deployment block number: 3
+Gas used (deployment): 2652697
+owner() == deployer: True
+approvedManufacturers(manufacturer): True
+============================================================

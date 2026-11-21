@@ -1,0 +1,72 @@
+﻿# ==========================================
+# PHARMATRACK - GIT IGNORE
+# ==========================================
+
+# Node.js dependencies and builds
+node_modules/
+build/
+dist/
+coverage/
+
+# Python cache and virtual environments
+__pycache__/
+*.py[cod]
+*.class
+*.so
+.pytest_cache/
+venv/
+env/
+ENV/
+.venv/
+
+# Environment variables and secrets
+.env
+.env.*
+.env*
+!.env.example
+!.ganache.env.example
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Ganache local blockchain data
+.ganache/
+.ganache*/
+.ganache.env
+
+# Local IPFS/Kubo installation
+kubo/
+
+# Test results
+test-results/
+playwright-report/
+frontend/e2e-results.json
+.last-run.json
+
+# Logs
+*.log
+
+# IDE settings
+.vscode/
+.idea/
+.qodo/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+
+# Temporary and backup files
+*.bak
+*.backup
+*~
+tmp/
+temp/
+
+# Debug artifacts
+_debug_*
+
+# Generated Python artifacts
+*.pyc
