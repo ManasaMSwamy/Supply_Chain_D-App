@@ -14,8 +14,10 @@ passlib[bcrypt]==1.7.4
 python-multipart==0.0.9
 
 # AI / ML
-# Note: Groq API is accessed via direct REST calls using `requests` (no groq package needed)
-# Note: google-generativeai is not used; Google GenAI SDK removed
+joblib==1.3.2
+numpy==1.26.3
+pandas==2.2.0
+scikit-learn==1.7.1
 
 # Utilities
 qrcode[pil]==7.4.2
