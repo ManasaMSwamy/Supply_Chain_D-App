@@ -261,7 +261,7 @@ def seed_db(db: Session) -> None:
     # Always ensure the four documented dev role accounts are usable
     # (idempotent: refreshes password / role / active / approval without
     # touching any other user or the Admin account).
-    seed_dev_role_accounts(db)
+    # seed_dev_role_accounts(db)
 
     # Always seed registry medicines (idempotent — skips existing records).
     seed_medicines(db)

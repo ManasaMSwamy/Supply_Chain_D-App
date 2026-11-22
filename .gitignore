@@ -69,4 +69,8 @@ temp/
 _debug_*
 
 # Generated Python artifacts
-*.pyc
+*.pycdatabase/pharmatrack_local_backup.sql
+database/pharmatrack_tibd_import.sql
+deployment_output.txt
+pharmatrack_local_backup.sql
+pharmatrack_tibd_import.sql
