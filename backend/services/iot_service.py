@@ -9,7 +9,7 @@ from typing import Optional, Dict, Any
 from ..models.models import Telemetry, Batch, Alert, BlockchainTransaction, IoTDevice
 from ..services.alert_service import AlertService
 from ..ai.predictor import predict_batch_status
-from ..ipfs import upload_json, store_cid_in_db
+from ..ipfs import upload_json
 
 logger = logging.getLogger("iot_service")
 
@@ -278,7 +278,7 @@ class IoTService:
         ipfs_cid = None
         try:
             ipfs_cid = upload_json(telemetry_log_manifest)
-            batch.ipfs_hash = ipfs_cid
+            db_telemetry.ipfs_cid = ipfs_cid
             logger.info(f"Pinned telemetry log manifest to IPFS. CID: {ipfs_cid}")
         except Exception as e:
             logger.error(f"Failed to upload telemetry log manifest to IPFS: {e}")

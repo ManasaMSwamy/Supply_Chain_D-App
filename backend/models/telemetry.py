@@ -16,6 +16,7 @@ class Telemetry(Base):
     timestamp = Column(DateTime, default=datetime.datetime.utcnow)
     device_id = Column(String(100), nullable=False)  # IoT Device identifier
     sensor_status = Column(String(20), nullable=False, default="OK")
+    ipfs_cid = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
