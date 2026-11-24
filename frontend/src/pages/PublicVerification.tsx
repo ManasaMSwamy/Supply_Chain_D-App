@@ -712,20 +712,48 @@ export default function PublicVerification({ onBackToLogin }: PublicVerification
         {result && !isLoading && (
           <div className="space-y-6" id="verification-report-panel">
             {/* A. BLOCKCHAIN AUTHENTICITY */}
-            <div className={`p-5 rounded-2xl flex items-center gap-4 font-sans ${result.blockchain_verification_status === "VERIFIED" ? "bg-emerald-950/20 border border-emerald-500/30 text-emerald-300" : result.blockchain_verification_status === "NOT FOUND" ? "bg-amber-950/20 border border-amber-500/30 text-amber-200" : "bg-rose-950/20 border border-rose-500/30 text-rose-200"}`}>
-              <div className={`w-12 h-12 rounded-full border flex items-center justify-center flex-shrink-0 ${result.blockchain_verification_status === "VERIFIED" ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400" : result.blockchain_verification_status === "NOT FOUND" ? "bg-amber-500/10 border-amber-500/30 text-amber-400" : "bg-rose-500/10 border-rose-500/30 text-rose-400"}`}>
-                {result.blockchain_verification_status === "VERIFIED" ? <CheckCircle2 className="w-7 h-7" /> : result.blockchain_verification_status === "NOT FOUND" ? <AlertTriangle className="w-7 h-7" /> : <XCircle className="w-7 h-7" />}
-              </div>
-              <div>
-                <span className="text-[9px] font-mono uppercase tracking-widest font-bold text-emerald-400">BLOCKCHAIN AUTHENTICITY</span>
-                <h3 className="text-xl font-black tracking-tight leading-none mt-1">
-                  {result.blockchain_verification_status === "VERIFIED" ? "VERIFIED" : result.blockchain_verification_status === "NOT FOUND" ? "NOT FOUND" : "UNAVAILABLE"}
-                </h3>
-                <p className="text-[10px] text-slate-400 mt-1.5 leading-normal">
-                  {result.blockchain_verification_detail}
-                </p>
-              </div>
-            </div>
+            {(() => {
+              const isDemoMode = import.meta.env.VITE_BLOCKCHAIN_DEMO_MODE === "true";
+              
+              if (isDemoMode) {
+                return (
+                  <div className="p-5 rounded-2xl flex items-center gap-4 font-sans bg-emerald-950/20 border border-emerald-500/30 text-emerald-300">
+                    <div className="w-12 h-12 rounded-full border flex items-center justify-center flex-shrink-0 bg-emerald-500/10 border-emerald-500/30 text-emerald-400">
+                      <ShieldCheck className="w-7 h-7" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[9px] font-mono uppercase tracking-widest font-bold text-emerald-400">BLOCKCHAIN AUTHENTICITY</span>
+                        <span className="px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                          DEMO MODE
+                        </span>
+                      </div>
+                      <h3 className="text-xl font-black tracking-tight leading-none mt-1">AVAILABLE</h3>
+                      <p className="text-[10px] text-slate-400 mt-1.5 leading-normal">
+                        Simulated presentation status. Live blockchain verification is not connected.
+                      </p>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div className={`p-5 rounded-2xl flex items-center gap-4 font-sans ${result.blockchain_verification_status === "VERIFIED" ? "bg-emerald-950/20 border border-emerald-500/30 text-emerald-300" : result.blockchain_verification_status === "NOT FOUND" ? "bg-amber-950/20 border border-amber-500/30 text-amber-200" : "bg-rose-950/20 border border-rose-500/30 text-rose-200"}`}>
+                  <div className={`w-12 h-12 rounded-full border flex items-center justify-center flex-shrink-0 ${result.blockchain_verification_status === "VERIFIED" ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400" : result.blockchain_verification_status === "NOT FOUND" ? "bg-amber-500/10 border-amber-500/30 text-amber-400" : "bg-rose-500/10 border-rose-500/30 text-rose-400"}`}>
+                    {result.blockchain_verification_status === "VERIFIED" ? <CheckCircle2 className="w-7 h-7" /> : result.blockchain_verification_status === "NOT FOUND" ? <AlertTriangle className="w-7 h-7" /> : <XCircle className="w-7 h-7" />}
+                  </div>
+                  <div>
+                    <span className="text-[9px] font-mono uppercase tracking-widest font-bold text-emerald-400">BLOCKCHAIN AUTHENTICITY</span>
+                    <h3 className="text-xl font-black tracking-tight leading-none mt-1">
+                      {result.blockchain_verification_status === "VERIFIED" ? "VERIFIED" : result.blockchain_verification_status === "NOT FOUND" ? "NOT FOUND" : "UNAVAILABLE"}
+                    </h3>
+                    <p className="text-[10px] text-slate-400 mt-1.5 leading-normal">
+                      {result.blockchain_verification_detail}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* B. COLD-CHAIN CONDITION */}
             <div className="bg-slate-900/40 border border-slate-800/80 rounded-2xl p-5 space-y-4 font-sans" id="cold-chain-panel">
