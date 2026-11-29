@@ -15,6 +15,8 @@ try:
     SQLALCHEMY_AVAILABLE = True
 except Exception:
     SQLALCHEMY_AVAILABLE = False
+    SessionLocal = None
+    Batch = None  # type: ignore
 
 try:
     from web3 import Web3
@@ -71,7 +73,7 @@ def _load_env_contract_address() -> Optional[str]:
     return os.getenv("CONTRACT_ADDRESS")
 
 
-def reconcile_batch(db: Session, w3: Any, contract: Any, batch: Batch) -> BatchReconciliationResult:
+def reconcile_batch(db: Session, w3: Any, contract: Any, batch: "Batch") -> BatchReconciliationResult:
     if not batch.smart_contract_address:
         return BatchReconciliationResult(
             batch_id=batch.id,
@@ -127,9 +129,14 @@ def run_reconciliation(
     contract: Any,
     batch_id: Optional[str] = None,
 ) -> List[BatchReconciliationResult]:
-    query = db.query(Batch)
-    if batch_id:
-        query = query.filter(Batch.id == batch_id)
+    if Batch is not None:
+        query = db.query(Batch)
+        if batch_id:
+            query = query.filter(Batch.id == batch_id)
+    else:
+        query = db.query("batches")
+        if batch_id:
+            query = query.filter("id = :batch_id")
     batches = query.all()
     results = []
     for batch in batches:

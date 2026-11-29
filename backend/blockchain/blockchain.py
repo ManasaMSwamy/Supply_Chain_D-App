@@ -22,38 +22,107 @@ except ModuleNotFoundError:
     WEB3_AVAILABLE = False
     logger.warning("Web3 python package is not installed. Using blockchain fallbacks.")
 
-def connect_to_ganache(rpc_url: str = None) -> any:
+
+def _is_production_mode() -> bool:
     """
-    Connect to the Ganache RPC endpoint.
+    Check if running in production mode.
+    Production mode requires explicit BLOCKCHAIN_RPC_URL and BLOCKCHAIN_CHAIN_ID.
+    """
+    env = os.getenv("ENVIRONMENT", "").lower()
+    blockchain_prod = os.getenv("BLOCKCHAIN_PRODUCTION_MODE", "").lower()
+    return env == "production" or blockchain_prod == "true"
+
+
+def _get_blockchain_config() -> tuple[str | None, int | None, str | None]:
+    """
+    Get blockchain configuration from environment variables.
+    Returns (rpc_url, chain_id, contract_address).
+    """
+    rpc_url = os.getenv("BLOCKCHAIN_RPC_URL") or os.getenv("GANACHE_RPC")
+    chain_id_str = os.getenv("BLOCKCHAIN_CHAIN_ID") or os.getenv("CHAIN_ID")
+    chain_id = int(chain_id_str) if chain_id_str else None
+    contract_address = os.getenv("CONTRACT_ADDRESS")
+    return rpc_url, chain_id, contract_address
+
+
+def connect_to_blockchain(rpc_url: str = None, expected_chain_id: int = None) -> any:
+    """
+    Connect to a blockchain RPC endpoint with configurable chain ID validation.
+
+    Args:
+        rpc_url: RPC endpoint URL. Defaults to BLOCKCHAIN_RPC_URL or GANACHE_RPC env var.
+        expected_chain_id: Expected chain ID for validation. Defaults to BLOCKCHAIN_CHAIN_ID or CHAIN_ID env var.
+                          If None, chain ID validation is skipped.
+
     Returns a Web3 instance if successful, otherwise raises an error.
-    
-    Ganache is expected to be running at http://127.0.0.1:8545 with chain ID 1337.
+
+    In production mode (ENVIRONMENT=production or BLOCKCHAIN_PRODUCTION_MODE=true):
+        - BLOCKCHAIN_RPC_URL must be explicitly set (no fallback to GANACHE_RPC)
+        - BLOCKCHAIN_CHAIN_ID must be explicitly set (no fallback to CHAIN_ID)
+        - Chain ID validation is mandatory
     """
-    url = rpc_url or os.getenv("GANACHE_RPC", "http://127.0.0.1:8545")
+    is_prod = _is_production_mode()
+
+    if is_prod:
+        # Production mode: require explicit configuration
+        url = rpc_url or os.getenv("BLOCKCHAIN_RPC_URL")
+        if not url:
+            raise RuntimeError(
+                "Production mode requires BLOCKCHAIN_RPC_URL to be set. "
+                "Fallback to GANACHE_RPC is not allowed in production."
+            )
+
+        chain_id_str = os.getenv("BLOCKCHAIN_CHAIN_ID")
+        if not chain_id_str:
+            raise RuntimeError(
+                "Production mode requires BLOCKCHAIN_CHAIN_ID to be set. "
+                "Fallback to CHAIN_ID is not allowed in production."
+            )
+        expected_chain_id = int(chain_id_str)
+    else:
+        # Development mode: allow fallbacks
+        url = rpc_url or os.getenv("BLOCKCHAIN_RPC_URL") or os.getenv("GANACHE_RPC", "http://127.0.0.1:8545")
+        if expected_chain_id is None:
+            chain_id_str = os.getenv("BLOCKCHAIN_CHAIN_ID") or os.getenv("CHAIN_ID")
+            if chain_id_str:
+                expected_chain_id = int(chain_id_str)
+
     if not WEB3_AVAILABLE:
-        raise ImportError(f"Web3 library not available. Cannot connect to Ganache at {url}")
-    
+        raise ImportError(f"Web3 library not available. Cannot connect to blockchain at {url}")
+
     try:
         w3 = Web3(Web3.HTTPProvider(url))
         if not w3.is_connected():
-            raise ConnectionError(f"Ganache at {url} is not reachable")
-        
+            raise ConnectionError(f"Blockchain RPC at {url} is not reachable")
+
         chain_id = w3.eth.chain_id
-        if chain_id != 1337:
-            raise ValueError(f"Ganache chain ID is {chain_id}, expected 1337")
-        
-        logger.info(f"Successfully connected to Ganache at {url} (chain ID: {chain_id})")
+        if expected_chain_id is not None and chain_id != expected_chain_id:
+            raise ValueError(f"Blockchain chain ID is {chain_id}, expected {expected_chain_id}")
+
+        logger.info(f"Successfully connected to blockchain at {url} (chain ID: {chain_id})")
         return w3
     except Exception as e:
         raise
 
-def load_deployed_contract(w3: any = None, address: str = None) -> any:
+
+def connect_to_ganache(rpc_url: str = None) -> any:
+    """
+    Connect to the Ganache RPC endpoint (legacy function for backward compatibility).
+    Returns a Web3 instance if successful, otherwise raises an error.
+
+    Ganache is expected to be running at http://127.0.0.1:8545 with chain ID 1337.
+    """
+    # Use the new configurable function with Ganache defaults
+    return connect_to_blockchain(rpc_url, expected_chain_id=1337)
+
+
+def load_deployed_contract(w3: any = None, address: str = None, allow_mock: bool = False) -> any:
     """
     Load the deployed smart contract on the blockchain.
     """
     if w3 is None:
-        w3 = connect_to_ganache()
-    return load_contract(w3, address)
+        w3 = connect_to_blockchain()
+    return load_contract(w3, address, allow_mock=allow_mock)
 
 
 def _send_unlocked_transaction(w3, transaction: dict, sender_address: str) -> str:
@@ -133,7 +202,7 @@ def store_batch(
                     approved_sender = w3.to_checksum_address(owner_address)
                 else:
                     raise RuntimeError("No unlocked Ganache account is an approved manufacturer")
-            
+
             txn = contract.functions.storeBatch(
                 batch_id,
                 batch_number,
@@ -186,7 +255,7 @@ def transfer_ownership(
                 raise RuntimeError("The batch's current on-chain owner is not an unlocked Ganache account")
             checksum_sender = w3.to_checksum_address(current_owner)
             checksum_recipient = w3.to_checksum_address(new_owner_address)
-            
+
             txn = contract.functions.transferOwnership(
                 batch_id,
                 checksum_recipient
@@ -217,10 +286,10 @@ def verify_batch(batch_id: str) -> dict:
     """
     Verify batch details from blockchain.
     """
-    w3 = connect_to_ganache()
-    contract = load_deployed_contract(w3)
+    w3 = connect_to_blockchain()
+    contract = load_deployed_contract(w3, allow_mock=False)
 
-    if WEB3_AVAILABLE and w3 is not None and hasattr(contract, "functions") and not hasattr(contract, "address") == "mock":
+    if WEB3_AVAILABLE and w3 is not None and hasattr(contract, "functions"):
         try:
             # Call view function
             batch_data = contract.functions.getBatch(batch_id).call()
@@ -259,7 +328,7 @@ def register_medicine(_code: str, _name: str, _description: str, from_private_ke
     )
     if checksum_sender is None:
         raise RuntimeError("No unlocked Ganache account is an approved manufacturer")
-    
+
     # Build transaction
     txn = contract.functions.registerMedicine(
         _code,
@@ -272,7 +341,7 @@ def register_medicine(_code: str, _name: str, _description: str, from_private_ke
     })
     tx_hash = _send_unlocked_transaction(w3, txn, checksum_sender)
     receipt = w3.eth.get_transaction_receipt(tx_hash)
-    
+
     return {
         "tx_hash": tx_hash,
         "block_number": receipt["blockNumber"],
@@ -373,7 +442,7 @@ def record_transaction_hash(
         if block_number is None:
             block_number = receipt["blockNumber"]
         block_hash = w3.to_hex(receipt["blockHash"])
-            
+
         blockchain_tx = BlockchainTransaction(
             batch_id=batch_id,
             tx_hash=tx_hash,

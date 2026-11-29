@@ -78,10 +78,10 @@ def reconcile_blockchain(
     Registers any database batches that are missing on-chain.
     Admin only.
     """
-    from ..blockchain.blockchain import reconcile_batch_on_blockchain, connect_to_ganache, load_deployed_contract
+    from ..blockchain.blockchain import reconcile_batch_on_blockchain, connect_to_blockchain, load_deployed_contract
 
     try:
-        w3 = connect_to_ganache()
+        w3 = connect_to_blockchain()
         contract = load_deployed_contract(w3)
     except Exception as e:
         raise HTTPException(
@@ -142,7 +142,7 @@ def reconcile_single_batch(
     db: Session = Depends(get_db),
     admin: User = Depends(_admin_only),
 ):
-    from ..blockchain.blockchain import reconcile_batch_on_blockchain, connect_to_ganache, load_deployed_contract
+    from ..blockchain.blockchain import reconcile_batch_on_blockchain, connect_to_blockchain, load_deployed_contract
     from ..models.audit_log import AuditLog
     import json
 
@@ -151,13 +151,13 @@ def reconcile_single_batch(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="BATCH_NOT_FOUND")
 
     try:
-        w3 = connect_to_ganache()
+        w3 = connect_to_blockchain()
         contract = load_deployed_contract(w3)
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"BLOCKCHAIN_UNAVAILABLE: {e}")
 
-    if w3.eth.chain_id != 1337:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="INVALID_CHAIN_ID")
+    # Chain ID validation is now done in connect_to_blockchain based on BLOCKCHAIN_CHAIN_ID env var
+    # No longer hardcoded to 1337
 
     medicine = batch.medicine
     medicine_code = medicine.code if medicine else ""

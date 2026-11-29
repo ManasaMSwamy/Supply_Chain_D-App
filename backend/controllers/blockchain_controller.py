@@ -35,10 +35,11 @@ class BlockchainController:
     @staticmethod
     def get_batch_on_chain(db: Session, batch_id: str):
         """Query the deployed SupplyChain contract for actual batch data."""
-        from ..blockchain.blockchain import connect_to_ganache, load_deployed_contract
+        from ..blockchain.blockchain import connect_to_blockchain
+        from ..blockchain.contract import load_contract
         try:
-            w3 = connect_to_ganache()
-            contract = load_deployed_contract(w3)
+            w3 = connect_to_blockchain()
+            contract = load_contract(w3, allow_mock=False)
             batch_data = contract.functions.getBatch(batch_id).call()
             return {
                 "id": batch_data[0],
@@ -57,10 +58,11 @@ class BlockchainController:
     @staticmethod
     def verify_batch_on_chain(batch_id: str):
         """Verify batch status by querying the deployed SupplyChain contract."""
-        from ..blockchain.blockchain import connect_to_ganache, load_deployed_contract
+        from ..blockchain.blockchain import connect_to_blockchain
+        from ..blockchain.contract import load_contract
         try:
-            w3 = connect_to_ganache()
-            contract = load_deployed_contract(w3)
+            w3 = connect_to_blockchain()
+            contract = load_contract(w3, allow_mock=False)
             is_verified = contract.functions.verifyBatch(batch_id).call()
             batch_data = contract.functions.getBatch(batch_id).call()
             return {
@@ -83,7 +85,7 @@ class BlockchainController:
         batch = db.query(Batch).filter(Batch.id == batch_id).first()
         if not batch:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
-        
+
         return {
             "batch_number": batch.batch_number,
             "smart_contract_address": batch.smart_contract_address or "0x" + "f" * 40,

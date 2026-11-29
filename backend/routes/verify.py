@@ -84,10 +84,13 @@ def _cold_chain_result(reading: Telemetry | None, medicine: Medicine) -> dict[st
 def _blockchain_status(batch: Batch, medicine: Medicine) -> dict[str, Any]:
     """Read the deployed contract and distinguish unavailable from a missing batch."""
     try:
-        from ..blockchain.blockchain import connect_to_ganache, load_deployed_contract
+        from ..blockchain.blockchain import connect_to_blockchain
+        from ..blockchain.contract import load_contract
 
-        w3 = connect_to_ganache()
-        contract = load_deployed_contract(w3)
+        # Use configurable RPC and chain ID, don't require specific chain ID
+        w3 = connect_to_blockchain()
+        # Load contract with allow_mock=False to prevent mock contract in production
+        contract = load_contract(w3, allow_mock=False)
         code = w3.eth.get_code(contract.address)
         if not code:
             raise RuntimeError("Configured contract has no deployed bytecode")

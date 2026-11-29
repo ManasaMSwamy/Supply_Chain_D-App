@@ -57,11 +57,16 @@ app = FastAPI(
 )
 
 # CORS Configuration
-origins = ["*"]  # In production, restrict this to allowed origins
+# Comma-separated list via CORS_ORIGINS (default "*" = allow all). The frontend
+# authenticates with a Bearer token (not cookies), so credentials are disabled;
+# allow_credentials=True together with allow_origins=["*"] is invalid per the
+# Fetch spec and is rejected by browsers.
+_cors_env = os.getenv("CORS_ORIGINS", "*")
+origins = [o.strip() for o in _cors_env.split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

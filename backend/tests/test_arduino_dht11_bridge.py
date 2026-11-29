@@ -3,6 +3,7 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 import backend.iot.arduino_dht11_bridge as bridge_module
 from backend.iot.arduino_dht11_bridge import (
@@ -191,7 +192,7 @@ class TestPostToBackend:
             assert result is True
             mock_post.assert_called_once()
             call_args = mock_post.call_args
-            assert call_args.args[0] == "http://127.0.0.1:8002/api/telemetry"
+            assert call_args.args[0] == bridge_module.API_URL
             assert call_args.kwargs["json"] == payload
 
     def test_backend_failure_returns_false(self):
@@ -212,7 +213,6 @@ class TestPostToBackend:
             assert result is False
 
     def test_connection_error_returns_false(self):
-        import requests
         with patch("backend.iot.arduino_dht11_bridge.requests.post", side_effect=requests.exceptions.ConnectionError("Connection refused")):
             payload = {
                 "device_id": "DHT11-001",

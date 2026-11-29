@@ -442,19 +442,33 @@ SUPPLY_CHAIN_ABI = [
     }
 ]
 
-def load_contract(w3: any, contract_address: str = None) -> any:
+def load_contract(w3: any, contract_address: str = None, allow_mock: bool = False) -> any:
     """
     Load the deployed smart contract instance.
+
+    Args:
+        w3: Web3 instance
+        contract_address: Contract address (defaults to CONTRACT_ADDRESS env var)
+        allow_mock: If True, return MockContract on failure. If False, raise exception.
+                   Should be False for production verification paths.
+
+    Returns:
+        Contract instance or MockContract if allow_mock=True
+
+    Raises:
+        RuntimeError: If contract cannot be loaded and allow_mock=False
     """
     address = contract_address or os.getenv("CONTRACT_ADDRESS")
     if not address or address == "0x0000000000000000000000000000000000000000":
         # Ephemeral address for dev/testing if not specified
         address = "0x35bcD26CE7c08A8F2b59A3b844Bc454e4438f44E"
-    
+
     if not WEB3_AVAILABLE or w3 is None:
-        logger.warning("Web3 not available, returning a mock contract object.")
-        return MockContract(address)
-    
+        if allow_mock:
+            logger.warning("Web3 not available, returning a mock contract object.")
+            return MockContract(address)
+        raise RuntimeError("Web3 not available - cannot load contract for production verification")
+
     try:
         # Check checksum address format
         checksum_address = w3.to_checksum_address(address)
@@ -462,15 +476,23 @@ def load_contract(w3: any, contract_address: str = None) -> any:
         return contract
     except Exception as e:
         logger.error(f"Error loading smart contract at {address}: {e}")
-        return MockContract(address)
+        if allow_mock:
+            logger.warning("Returning mock contract as fallback.")
+            return MockContract(address)
+        raise RuntimeError(f"Failed to load contract at {address}: {e}")
 
 class MockContract:
     """
     Fallback mock contract class for development/testing when Web3 or Ganache is offline.
+    This should NEVER be used for production verification.
     """
     def __init__(self, address: str):
         self.address = address
         self.functions = MockContractFunctions()
+
+    def __repr__(self):
+        return f"MockContract(address={self.address})"
+
 
 class MockContractFunctions:
     def storeBatch(self, *args, **kwargs):
@@ -485,6 +507,7 @@ class MockContractFunctions:
     def verifyBatch(self, *args, **kwargs):
         return MockContractFunctionCall("verifyBatch", *args, **kwargs)
 
+
 class MockContractFunctionCall:
     def __init__(self, name: str, *args, **kwargs):
         self.name = name
@@ -493,8 +516,11 @@ class MockContractFunctionCall:
 
     def call(self, *args, **kwargs):
         if self.name == "verifyBatch":
-            return True
+            # Mock contract should NEVER return True for verification
+            # This prevents false positives in production
+            raise RuntimeError("MockContract: verifyBatch called on mock contract - not a real blockchain verification")
         elif self.name == "getBatch":
+            # Return mock data that clearly identifies as mock
             return (
                 self.args[0] if self.args else "mock-batch-id",
                 "BAT-MOCK-123",
@@ -503,7 +529,7 @@ class MockContractFunctionCall:
                 "QR-MOCK-CODE",
                 "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
                 "QmMockHashIPFS",
-                True
+                False  # is_verified = False for mock
             )
         return None
 

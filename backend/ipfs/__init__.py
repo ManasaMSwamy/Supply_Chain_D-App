@@ -1,15 +1,19 @@
 from .ipfs import (
-    upload_json,
-    upload_report,
     get_file,
     verify_hash,
-    store_cid_in_db
+    store_cid_in_db,
+    _normalize_gateway_url,
+    upload_report,
+    upload_file,
+    upload_json
 )
 
 __all__ = [
-    "upload_json",
-    "upload_report",
     "get_file",
     "verify_hash",
-    "store_cid_in_db"
+    "store_cid_in_db",
+    "_normalize_gateway_url",
+    "upload_report",
+    "upload_file",
+    "upload_json"
 ]

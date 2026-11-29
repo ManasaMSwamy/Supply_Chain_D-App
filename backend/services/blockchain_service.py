@@ -1,7 +1,8 @@
 from sqlalchemy.orm import Session
 from ..controllers.blockchain_controller import BlockchainController
 from ..schemas.schemas import BlockchainTransactionCreate
-from ..blockchain.blockchain import connect_to_ganache, load_deployed_contract
+from ..blockchain.blockchain import connect_to_blockchain
+from ..blockchain.contract import load_contract
 
 class BlockchainService:
     @staticmethod
@@ -20,8 +21,8 @@ class BlockchainService:
     def sync_ledger_state(db: Session, batch_id: str):
         # Query the actual deployed contract for blockchain state
         try:
-            w3 = connect_to_ganache()
-            contract = load_deployed_contract(w3)
+            w3 = connect_to_blockchain()
+            contract = load_contract(w3, allow_mock=False)
             # Call actual contract view functions
             batch_data = contract.functions.getBatch(batch_id).call()
             is_verified = contract.functions.verifyBatch(batch_id).call()
@@ -35,5 +36,5 @@ class BlockchainService:
                 "source": "Blockchain Ledger"
             }
         except Exception as e:
-            # Ganache unavailable or contract error
+            # Blockchain unavailable or contract error
             raise RuntimeError(f"Blockchain synchronization failed: {e}")

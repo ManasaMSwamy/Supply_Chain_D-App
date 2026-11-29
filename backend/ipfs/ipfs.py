@@ -21,6 +21,50 @@ IPFS_GATEWAY = os.getenv("IPFS_GATEWAY", "https://ipfs.io/ipfs/")
 IPFS_API_URL = os.getenv("IPFS_API_URL", "http://localhost:5001/api/v0")
 PINATA_API_KEY = os.getenv("PINATA_API_KEY")
 PINATA_SECRET_API_KEY = os.getenv("PINATA_SECRET_API_KEY")
+# Pinata gateway for public retrieval (no API key required)
+# Accepts hostname (e.g., "gateway.pinata.cloud") or full URL
+PINATA_GATEWAY = os.getenv("PINATA_GATEWAY", "").strip()
+
+
+def _normalize_gateway_url(gateway: str) -> str:
+    """
+    Normalize gateway URL to ensure it ends with a single slash.
+    Accepts hostname (gateway.pinata.cloud) or full URL (https://gateway.pinata.cloud/ipfs/).
+    Returns empty string if gateway is empty or whitespace-only.
+    """
+    if not gateway:
+        return ""
+    gateway = gateway.strip()
+    if not gateway:
+        return ""
+    # If it's just a hostname, add https:// and /ipfs/
+    if not gateway.startswith("http://") and not gateway.startswith("https://"):
+        return f"https://{gateway.rstrip('/')}/ipfs/"
+    # If it already has /ipfs/ path, ensure it ends with /
+    if gateway.rstrip('/').endswith('/ipfs'):
+        return f"{gateway.rstrip('/')}/"
+    # If it's a full URL without /ipfs/, add it
+    return f"{gateway.rstrip('/')}/ipfs/"
+
+
+def _sanitize_gateway_label(gateway: str) -> str:
+    """
+    Extract a safe hostname label from a gateway URL for logging.
+    Never exposes credentials, query parameters, or full URLs.
+    """
+    if not gateway:
+        return "Pinata gateway"
+    gateway = gateway.strip()
+    # Remove protocol
+    if gateway.startswith("http://"):
+        gateway = gateway[7:]
+    elif gateway.startswith("https://"):
+        gateway = gateway[8:]
+    # Extract hostname (before first /, ?, or @)
+    hostname = gateway.split('/')[0].split('?')[0].split('@')[-1]
+    # Remove port if present
+    hostname = hostname.split(':')[0]
+    return hostname if hostname else "Pinata gateway"
 
 
 def upload_json(data: dict) -> str:
@@ -59,8 +103,8 @@ def upload_json(data: dict) -> str:
                 if cid:
                     logger.info(f"Successfully uploaded JSON to Pinata. CID: {cid}")
                     return cid
-        except Exception as e:
-            logger.warning(f"Pinata IPFS upload failed: {e}")
+        except Exception:
+            logger.warning("Pinata IPFS upload failed")
 
     raise RuntimeError(
         "IPFS is unavailable. Ensure the local IPFS daemon is running at "
@@ -104,8 +148,8 @@ def upload_report(file_bytes: bytes, filename: str) -> str:
                 if cid:
                     logger.info(f"Successfully uploaded report {filename} to Pinata. CID: {cid}")
                     return cid
-        except Exception as e:
-            logger.warning(f"Pinata IPFS report upload failed: {e}")
+        except Exception:
+            logger.warning("Pinata IPFS report upload failed")
 
     raise RuntimeError(
         "IPFS is unavailable. Ensure the local IPFS daemon is running at "
@@ -124,6 +168,7 @@ def upload_file(file_bytes: bytes, filename: str) -> str:
 def get_file(cid: str) -> bytes:
     """
     Fetch file bytes from IPFS using CID.
+    Tries in order: local IPFS daemon, public IPFS gateway, Pinata gateway.
     Raises FileNotFoundError if the CID cannot be resolved.
     """
     # Try local IPFS node gateway/cat API
@@ -131,20 +176,92 @@ def get_file(cid: str) -> bytes:
         try:
             response = requests.post(f"{IPFS_API_URL}/cat", params={"arg": cid}, timeout=5)
             if response.status_code == 200:
-                return response.content
-            logger.warning(f"Local IPFS daemon returned status {response.status_code} for CID {cid}")
+                content = response.content
+                if content:
+                    logger.info(f"Local IPFS daemon: retrieved CID {cid} ({len(content)} bytes)")
+                    return content
+                logger.warning(f"Local IPFS daemon returned empty content for CID {cid} (HTTP 200)")
+            elif response.status_code == 404:
+                logger.warning(f"Local IPFS daemon returned 404 for CID {cid}")
+            else:
+                logger.warning(f"Local IPFS daemon returned status {response.status_code} for CID {cid}")
+        except requests.exceptions.Timeout:
+            logger.warning(f"Local IPFS daemon request timed out for CID {cid}")
+        except requests.exceptions.ConnectionError as e:
+            logger.warning(f"Local IPFS daemon connection error for CID {cid}: {type(e).__name__}")
+        except requests.exceptions.RequestException as e:
+            logger.warning(f"Local IPFS daemon request error for CID {cid}: {type(e).__name__}: {e}")
         except Exception as e:
-            logger.debug(f"Local IPFS daemon fetch failed: {e}")
+            logger.warning(f"Local IPFS daemon unexpected error for CID {cid}: {type(e).__name__}: {e}")
 
     # Try public IPFS gateway
     if IPFS_GATEWAY:
         try:
             gateway_url = f"{IPFS_GATEWAY.rstrip('/')}/{cid}"
             response = requests.get(gateway_url, timeout=10)
+            status_code = response.status_code
+            content_length = len(response.content) if response.content else 0
+            gateway_label = _sanitize_gateway_label(IPFS_GATEWAY)
+            logger.info(f"Public IPFS gateway ({gateway_label}): HTTP {status_code}, {content_length} bytes for CID {cid}")
             if response.status_code == 200:
-                return response.content
+                content = response.content
+                if content:
+                    logger.info(f"Public IPFS gateway ({gateway_label}): retrieved CID {cid} ({len(content)} bytes)")
+                    return content
+                logger.warning(f"Public IPFS gateway ({gateway_label}) returned empty content for CID {cid} (HTTP 200)")
+            elif response.status_code == 404:
+                logger.warning(f"Public IPFS gateway ({gateway_label}) returned 404 for CID {cid}")
+            elif response.status_code == 403:
+                logger.warning(f"Public IPFS gateway ({gateway_label}) returned 403 (forbidden) for CID {cid}")
+            elif response.status_code == 429:
+                logger.warning(f"Public IPFS gateway ({gateway_label}) returned 429 (rate limited) for CID {cid}")
+            else:
+                logger.warning(f"Public IPFS gateway ({gateway_label}) returned status {response.status_code} for CID {cid}")
+        except requests.exceptions.Timeout:
+            gateway_label = _sanitize_gateway_label(IPFS_GATEWAY)
+            logger.warning(f"Public IPFS gateway ({gateway_label}) request timed out for CID {cid}")
+        except requests.exceptions.ConnectionError as e:
+            gateway_label = _sanitize_gateway_label(IPFS_GATEWAY)
+            logger.warning(f"Public IPFS gateway ({gateway_label}) connection error for CID {cid}: {type(e).__name__}")
+        except requests.exceptions.RequestException as e:
+            gateway_label = _sanitize_gateway_label(IPFS_GATEWAY)
+            logger.warning(f"Public IPFS gateway ({gateway_label}) request error for CID {cid}: {type(e).__name__}: {e}")
         except Exception as e:
-            logger.warning(f"Public IPFS gateway fetch failed: {e}")
+            gateway_label = _sanitize_gateway_label(IPFS_GATEWAY)
+            logger.warning(f"Public IPFS gateway ({gateway_label}) unexpected error for CID {cid}: {type(e).__name__}: {e}")
+
+    # Try Pinata gateway (if configured)
+    pinata_gateway = _normalize_gateway_url(PINATA_GATEWAY)
+    pinata_label = _sanitize_gateway_label(PINATA_GATEWAY)
+    if pinata_gateway:
+        try:
+            gateway_url = f"{pinata_gateway.rstrip('/')}/{cid}"
+            response = requests.get(gateway_url, timeout=10)
+            status_code = response.status_code
+            content_length = len(response.content) if response.content else 0
+            logger.info(f"Pinata gateway ({pinata_label}): HTTP {status_code}, {content_length} bytes for CID {cid}")
+            if response.status_code == 200:
+                content = response.content
+                if content:
+                    logger.info(f"Pinata gateway ({pinata_label}): retrieved CID {cid} ({len(content)} bytes)")
+                    return content
+                logger.warning(f"Pinata gateway ({pinata_label}) returned empty content for CID {cid} (HTTP 200)")
+            elif response.status_code == 404:
+                logger.warning(f"Pinata gateway ({pinata_label}) returned 404 for CID {cid}")
+            elif response.status_code == 403:
+                logger.warning(f"Pinata gateway ({pinata_label}) returned 403 (forbidden) for CID {cid}")
+            elif response.status_code == 429:
+                logger.warning(f"Pinata gateway ({pinata_label}) returned 429 (rate limited) for CID {cid}")
+            else:
+                logger.warning(f"Pinata gateway ({pinata_label}) returned status {response.status_code} for CID {cid}")
+        except requests.exceptions.Timeout:
+            logger.warning(f"Pinata gateway ({pinata_label}) request timed out for CID {cid}")
+        except requests.exceptions.ConnectionError as e:
+            logger.warning(f"Pinata gateway ({pinata_label}) connection error for CID {cid}: {type(e).__name__}")
+        except requests.exceptions.RequestException as e:
+            logger.warning(f"Pinata gateway ({pinata_label}) request error for CID {cid}: {type(e).__name__}: {e}")
+        except Exception as e:
+            logger.warning(f"Pinata gateway ({pinata_label}) unexpected error for CID {cid}: {type(e).__name__}: {e}")
 
     raise FileNotFoundError(
         f"Content for CID {cid} could not be retrieved from IPFS gateways. "
