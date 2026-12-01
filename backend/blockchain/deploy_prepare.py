@@ -32,11 +32,14 @@ if _PROJECT_ROOT not in sys.path:
 from backend.blockchain.networks import SEPOLIA_CHAIN_ID, redact_rpc_url
 from deploy_sepolia import (
     CONTRACT_NAME,
+    SOLC_VERSION,
     DeploymentConfigError,
     compile_contract,
     validate_chain_id,
     validate_deployer,
 )
+
+EXPECTED_SOLC_VERSION = "0.8.24"
 
 REQUIRED_FUNCTIONS = {
     "registerMedicine": ["string", "string", "string"],
@@ -90,10 +93,32 @@ def check_rpc(rpc_url: Optional[str]) -> dict:
     return {"status": "OK", "chain_id": chain_id, "rpc": redact_rpc_url(rpc_url)}
 
 
+def _compile() -> tuple[list, str]:
+    """Compile with an explicit solc version and a clear error on failure.
+
+    Requires the ``py-solc-x`` dependency (``solcx``). If the compiler is missing,
+    cannot be installed, or the version is unexpected, a DeployPrepareError is
+    raised with an actionable message. Never deploys or broadcasts.
+    """
+    if SOLC_VERSION != EXPECTED_SOLC_VERSION:
+        raise DeployPrepareError(
+            f"unexpected solc version {SOLC_VERSION}; expected {EXPECTED_SOLC_VERSION}"
+        )
+    try:
+        return compile_contract()
+    except DeployPrepareError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - surface a clear, actionable error
+        raise DeployPrepareError(
+            f"solidity compiler unavailable or failed (solc {EXPECTED_SOLC_VERSION}): {exc}. "
+            "Install the 'py-solc-x' dependency and ensure solc 0.8.24 can be installed."
+        ) from exc
+
+
 def build_deploy_artifact(env: Optional[dict] = None) -> dict:
     """Compile + validate and return deployment data WITHOUT any RPC/key/broadcast."""
     env = env if env is not None else os.environ
-    abi, bytecode = compile_contract()
+    abi, bytecode = _compile()
     validate_abi(abi)
     deployment_bytecode = validate_bytecode(bytecode)
     deployer_raw = env.get("DEPLOYER_ADDRESS")
@@ -116,7 +141,7 @@ def prepare(env: Optional[dict] = None, rpc_url: Optional[str] = None) -> dict:
     env = env if env is not None else os.environ
     rpc_url = rpc_url if rpc_url is not None else env.get("BLOCKCHAIN_RPC_URL")
 
-    abi, bytecode = compile_contract()
+    abi, bytecode = _compile()
     validate_abi(abi)
     deployment_bytecode = validate_bytecode(bytecode)
 
