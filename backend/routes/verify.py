@@ -185,6 +185,24 @@ def verify_medicine(batch_id: str, db: Session = Depends(get_db)):
     has_recalls = batch.status == "Recalled"
     is_genuine = blockchain["status"] == "VERIFIED" and not has_recalls
 
+    # Network + transaction provenance (additive, read-only). Legacy Ganache tx
+    # hashes are reported separately from Sepolia verification and are never
+    # relabelled as Sepolia.
+    chain_id = blockchain.get("chain_id")
+    if chain_id == 11155111:
+        network_name = "Sepolia"
+    elif chain_id == 1337:
+        network_name = "Ganache (legacy)"
+    elif chain_id is None:
+        network_name = "Unknown"
+    else:
+        network_name = f"Chain {chain_id}"
+
+    stored_tx_hash = batch.blockchain_tx_hash
+    is_sepolia = chain_id == 11155111
+    sepolia_tx_hash = stored_tx_hash if (is_sepolia and blockchain["status"] == "VERIFIED") else None
+    legacy_tx_hash = stored_tx_hash if not is_sepolia else None
+
     # Compute telemetry summary for the batch
     all_telemetries = (
         db.query(Telemetry)
@@ -241,7 +259,12 @@ def verify_medicine(batch_id: str, db: Session = Depends(get_db)):
         "blockchain_verification_detail": blockchain["detail"],
         "blockchain_contract_address": blockchain.get("contract_address"),
         "blockchain_chain_id": blockchain.get("chain_id"),
+        "blockchain_network_name": network_name,
         "blockchain_batch_id": blockchain.get("batch_id"),
+        "blockchain_tx_hash": stored_tx_hash,
+        "sepolia_tx_hash": sepolia_tx_hash,
+        "legacy_tx_hash": legacy_tx_hash,
+        "legacy_tx_source": "legacy-ganache" if legacy_tx_hash else None,
         "ipfs_certificate_status": ipfs["status"],
         "ipfs_verification_detail": ipfs["detail"],
         "authenticity_result": "Genuine" if is_genuine else "Verification incomplete",

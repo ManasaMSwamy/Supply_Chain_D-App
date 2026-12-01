@@ -231,3 +231,106 @@ def reconcile_single_batch(
         "contract_address": contract.address,
         "chain_id": w3.eth.chain_id,
     }
+
+
+# ---------------------------------------------------------------------------
+# Read-only historical reconciliation (Stage 4 / plan §8.1)
+# ---------------------------------------------------------------------------
+@router.get("/reconciliation")
+def get_reconciliation(
+    db: Session = Depends(get_db),
+    admin: User = Depends(_admin_only),
+):
+    """Read-only comparison of DB batches against the Sepolia contract.
+
+    Never writes, never registers historical batches, never sends transactions.
+    Admin only.
+    """
+    from ..blockchain.blockchain import connect_to_blockchain, load_deployed_contract
+    from ..services.reconciliation_service import reconcile_all, summarize
+
+    try:
+        w3 = connect_to_blockchain()
+        contract = load_deployed_contract(w3, allow_mock=False)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Cannot connect to blockchain: {e}",
+        )
+
+    rows = reconcile_all(db, contract)
+    return {
+        "read_only": True,
+        "chain_id": w3.eth.chain_id,
+        "contract_address": contract.address,
+        "summary": summarize(rows),
+        "records": rows,
+    }
+
+
+@router.get("/reconciliation/download")
+def download_reconciliation(
+    format: str = "csv",
+    db: Session = Depends(get_db),
+    admin: User = Depends(_admin_only),
+):
+    """Download the read-only reconciliation report as CSV or JSON. Admin only."""
+    import csv
+    import io
+    import json
+
+    from fastapi.responses import Response
+
+    from ..blockchain.blockchain import connect_to_blockchain, load_deployed_contract
+    from ..services.reconciliation_service import reconcile_all, summarize
+
+    try:
+        w3 = connect_to_blockchain()
+        contract = load_deployed_contract(w3, allow_mock=False)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Cannot connect to blockchain: {e}",
+        )
+
+    rows = reconcile_all(db, contract)
+    export_format = (format or "csv").lower()
+
+    if export_format == "json":
+        content = json.dumps(
+            {"read_only": True, "summary": summarize(rows), "records": rows},
+            indent=2,
+            default=str,
+        )
+        media_type = "application/json"
+        filename = "reconciliation.json"
+    else:
+        buffer = io.StringIO()
+        fieldnames = [
+            "batch_id",
+            "batch_number",
+            "ipfs_cid",
+            "legacy_tx_hash",
+            "legacy_tx_source",
+            "sepolia_tx_hash",
+            "registration_status",
+            "sepolia_presence",
+            "category",
+            "mismatched_fields",
+        ]
+        writer = csv.DictWriter(buffer, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+        content = buffer.getvalue()
+        media_type = "text/csv"
+        filename = "reconciliation.csv"
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )

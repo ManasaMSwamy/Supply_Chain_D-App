@@ -11,6 +11,9 @@ from .iot_device import IoTDevice
 from .dose_usage import DoseUsage
 from .batch_transfer import BatchTransfer
 from .batch_blockchain_registration_event import BatchBlockchainRegistrationEvent
+from .chain_send import ChainNonceAllocation, ChainSendIdempotency
+from .chain_operation import ChainOperation
+from .wallet_challenge import WalletVerificationChallenge
 
 __all__ = [
     "User",
@@ -26,5 +29,9 @@ __all__ = [
     "DoseUsage",
     "BatchTransfer",
     "BatchBlockchainRegistrationEvent",
+    "ChainNonceAllocation",
+    "ChainSendIdempotency",
+    "ChainOperation",
+    "WalletVerificationChallenge",
 ]
 

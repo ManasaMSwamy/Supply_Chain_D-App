@@ -10,6 +10,9 @@ import MedicineApprovalCenter from "../frontend/src/pages/admin/MedicineApproval
 import PublicVerification from "../frontend/src/pages/PublicVerification";
 import MedicineAssistant from "../frontend/src/components/MedicineAssistant";
 import ProfilePanel from "../frontend/src/components/ProfilePanel";
+import WalletOwnership from "../frontend/src/components/WalletOwnership";
+import BlockchainActionPanel from "../frontend/src/components/BlockchainActionPanel";
+import ContractDeployPanel from "../frontend/src/components/ContractDeployPanel";
 import ManufacturerDashboard from "../frontend/src/pages/manufacturer/ManufacturerDashboard";
 import DistributorDashboard from "../frontend/src/pages/distributor/DistributorDashboard";
 import PharmacyDashboard from "../frontend/src/pages/pharmacy/PharmacyDashboard";
@@ -4075,6 +4078,12 @@ aiSuggestions: (typeof aiSuggestions !== "undefined" ? aiSuggestions : []),
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       </div>
+
+                      <WalletOwnership token={token || ""} />
+
+                      <BlockchainActionPanel token={token || ""} />
+
+                      <ContractDeployPanel token={token || ""} />
 
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                         {/* 1. MEDICINE REGISTRATION FORM */}

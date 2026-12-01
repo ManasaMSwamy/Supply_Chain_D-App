@@ -170,3 +170,72 @@ def resolve_blockchain_address(user, w3=None) -> str:
     digest = _keccak256(seed)
     raw_address = digest[-20:]
     return Web3.to_checksum_address("0x" + raw_address.hex())
+
+
+# ---------------------------------------------------------------------------
+# Stage 2: wallet-ownership verification helpers
+# ---------------------------------------------------------------------------
+def normalize_address(value: str) -> str:
+    """Return the EIP-55 checksummed address or raise ValueError.
+
+    Accepts only a 0x-prefixed 20-byte hex address. The caller must treat any
+    client-supplied address as untrusted until a signature is recovered.
+    """
+    if not isinstance(value, str):
+        raise ValueError("address must be a string")
+    candidate = value.strip()
+    if not candidate.startswith("0x") or len(candidate) != 42:
+        raise ValueError("address must be a 0x-prefixed 20-byte hex string")
+    if not WEB3_AVAILABLE:
+        raise RuntimeError("Web3 is not available; cannot normalize address")
+    return Web3.to_checksum_address(candidate)
+
+
+def build_wallet_login_message(
+    *,
+    user_id: str,
+    address: str,
+    chain_id: int,
+    nonce: str,
+    issued_at: str,
+    expires_at: str,
+    domain: str = "pharmatrack.local",
+    uri: str = "https://pharmatrack.local",
+) -> str:
+    """Build an EIP-4361 (Sign-In With Ethereum) compatible message.
+
+    The message binds the nonce to the user id, wallet address, and chain id so a
+    signature cannot be replayed for a different user, address, or network.
+    """
+    return (
+        f"{domain} wants you to sign in with your Ethereum account:\n"
+        f"{address}\n\n"
+        "By signing this message you prove ownership of the wallet.\n\n"
+        f"Domain: {domain}\n"
+        f"URI: {uri}\n"
+        f"User ID: {user_id}\n"
+        f"Chain ID: {chain_id}\n"
+        f"Nonce: {nonce}\n"
+        f"Issued At: {issued_at}\n"
+        f"Expiration Time: {expires_at}\n"
+    )
+
+
+def verify_wallet_signature(message: str, signature: str, expected_address: str) -> bool:
+    """Recover the signer of an EIP-191 personal_sign message.
+
+    Returns True only when the recovered address matches ``expected_address``
+    (case-insensitive). Never raises on malformed input — returns False instead.
+    """
+    if not message or not signature:
+        return False
+    try:
+        from eth_account import Account
+        from eth_account.messages import encode_defunct
+
+        recovered = Account.recover_message(
+            encode_defunct(text=message), signature=signature
+        )
+    except Exception:
+        return False
+    return recovered.lower() == expected_address.lower()

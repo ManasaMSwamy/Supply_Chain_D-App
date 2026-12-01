@@ -462,18 +462,42 @@ def create_batch(
 
     # Record the initial Mint event in the application blockchain ledger.
     # Call the REAL SupplyChain.store_batch() contract function.
-    from ..blockchain.blockchain import connect_to_ganache, load_deployed_contract, store_batch
+    # Production (Sepolia) enforces verified wallet + on-chain manufacturer
+    # approval and uses the DB-backed idempotent sender; development falls back
+    # to the legacy Ganache unlocked-account path.
+    from ..blockchain.signer import require_configured_signer, SignerConfigurationError
     logger = logging.getLogger("batch_routes")
     try:
-        store_result = store_batch(
-            batch_id=db_batch.id,
-            batch_number=db_batch.batch_number,
-            medicine_code=db_batch.medicine.code if db_batch.medicine else "",
-            quantity=db_batch.quantity,
-            qr_code_value=db_batch.qr_code_hash,
-            ipfs_hash=db_batch.ipfs_hash or "",
-            from_private_key=None  # Ganache unlocked account
+        signer = require_configured_signer()
+    except SignerConfigurationError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="BLOCKCHAIN_SIGNER_NOT_CONFIGURED: routine signer is required in production.",
         )
+    try:
+        if signer is not None:
+            from ..blockchain.blockchain import connect_to_sepolia, load_deployed_contract
+            from ..services.chain_operations import store_batch as store_batch_op, to_receipt
+            w3 = connect_to_sepolia()
+            contract = load_deployed_contract(w3, allow_mock=False)
+            result = store_batch_op(
+                db, w3, contract, signer, current_user,
+                db_batch.id, db_batch.batch_number,
+                db_batch.medicine.code if db_batch.medicine else "",
+                db_batch.quantity, db_batch.qr_code_hash, db_batch.ipfs_hash or "",
+            )
+            store_result = to_receipt(result, signer.address, contract.address)
+        else:
+            from ..blockchain.blockchain import store_batch
+            store_result = store_batch(
+                batch_id=db_batch.id,
+                batch_number=db_batch.batch_number,
+                medicine_code=db_batch.medicine.code if db_batch.medicine else "",
+                quantity=db_batch.quantity,
+                qr_code_value=db_batch.qr_code_hash,
+                ipfs_hash=db_batch.ipfs_hash or "",
+                from_private_key=None  # Ganache unlocked account
+            )
         db_batch.blockchain_tx_hash = store_result["tx_hash"]
         db_batch.blockchain_registration_status = "SUCCESS"
         if not db_batch.smart_contract_address:
@@ -696,10 +720,23 @@ def handle_batch_transfer(
     db.add(audit_log)
 
     # Create blockchain transaction record using REAL transfer_ownership()
-    from ..blockchain.blockchain import transfer_ownership, connect_to_ganache
+    from ..blockchain.blockchain import (
+        transfer_ownership,
+        connect_to_ganache,
+        connect_to_sepolia,
+        load_deployed_contract,
+    )
+    from ..blockchain.signer import require_configured_signer, SignerConfigurationError
     from ..blockchain.wallet import resolve_blockchain_address
     try:
-        w3 = connect_to_ganache()
+        signer = require_configured_signer()
+    except SignerConfigurationError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="BLOCKCHAIN_SIGNER_NOT_CONFIGURED: routine signer is required in production.",
+        )
+    try:
+        w3 = connect_to_sepolia() if signer is not None else connect_to_ganache()
         recipient_blockchain_address = resolve_blockchain_address(recipient, w3=w3)
     except Exception as e:
         db.rollback()
@@ -709,12 +746,22 @@ def handle_batch_transfer(
         )
 
     try:
-        transfer_result = transfer_ownership(
-            batch_id=batch.id,
-            new_owner_address=recipient_blockchain_address,
-            from_private_key=None,  # Ganache unlocked account
-            w3=w3
-        )
+        if signer is not None:
+            # Production: enforce the signer is the current on-chain owner.
+            from ..services.chain_operations import transfer_batch as transfer_op, to_receipt
+            contract = load_deployed_contract(w3, allow_mock=False)
+            result = transfer_op(
+                db, w3, contract, signer, current_user,
+                batch.id, recipient_blockchain_address,
+            )
+            transfer_result = to_receipt(result, signer.address, contract.address)
+        else:
+            transfer_result = transfer_ownership(
+                batch_id=batch.id,
+                new_owner_address=recipient_blockchain_address,
+                from_private_key=None,  # Ganache unlocked account
+                w3=w3
+            )
 
         # Update local owner/status ONLY after blockchain confirmation
         batch.current_owner_id = recipient.id
@@ -804,63 +851,45 @@ def approve_manufacturer(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """Admin approves a manufacturer address to register medicines and store batches."""
-    from ..blockchain.blockchain import load_deployed_contract, connect_to_ganache
-    from web3 import Web3
-    
-    # Check admin role
+    """Prepare an offline owner-signed approveManufacturer transaction.
+
+    Owner-only on-chain: the routine backend NEVER signs this. It returns an
+    unsigned transaction for the offline owner wallet; the receipt is confirmed
+    separately via /admin/owner-operation-receipt.
+    """
     if current_user.role != "Admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only Admin users can approve manufacturers"
         )
-    
-    # Connect to Ganache and load contract
-    w3 = connect_to_ganache()
-    contract = load_deployed_contract(w3)
-    
-    # Check if already approved (avoid unnecessary transaction)
-    is_currently_approved = contract.functions.approvedManufacturers(
-        Web3.to_checksum_address(manufacturer_address)
-    ).call()
-    
-    if is_currently_approved:
-        # Already approved — still return success but note it
+
+    from ..blockchain.blockchain import connect_to_sepolia, load_deployed_contract
+    from ..blockchain.wallet import normalize_address
+    from ..services.chain_operations import prepare_owner_operation
+
+    try:
+        address = normalize_address(manufacturer_address)
+    except (ValueError, RuntimeError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid manufacturer wallet address."
+        )
+
+    w3 = connect_to_sepolia()
+    contract = load_deployed_contract(w3, allow_mock=False)
+
+    if contract.functions.approvedManufacturers(address).call():
         return {
             "approved": True,
-            "message": f"Manufacturer {manufacturer_address} is already approved",
-            "previously_approved": True
+            "previously_approved": True,
+            "message": f"Manufacturer {address} is already approved",
         }
-    
-    # Send approve transaction from owner/deployer
-    # Use the first unlocked Ganache account (same pattern as deploy script)
-    deployer_address = w3.eth.accounts[0]
-    approve_result = contract.functions.approveManufacturer(
-        Web3.to_checksum_address(manufacturer_address)
-    ).build_transaction({
-        "from": Web3.to_checksum_address(deployer_address),
-        "nonce": w3.eth.get_transaction_count(Web3.to_checksum_address(deployer_address)),
-        "gas": 100000,
-        "gasPrice": w3.eth.gas_price,
-        "chainId": w3.eth.chain_id,
-    })
-    approve_tx_hash = w3.eth.send_transaction(approve_result)
-    
-    # Wait for receipt
-    receipt = w3.eth.wait_for_transaction_receipt(approve_tx_hash, timeout=120)
-    
-    # Verify approval
-    is_now_approved = contract.functions.approvedManufacturers(
-        Web3.to_checksum_address(manufacturer_address)
-    ).call()
-    
-    return {
-        "approved": is_now_approved,
-        "transaction_hash": w3.to_hex(approve_tx_hash),
-        "block_number": receipt["blockNumber"],
-        "gas_used": receipt["gasUsed"],
-        "previously_approved": False
-    }
+
+    prepared = prepare_owner_operation(
+        contract, "approveManufacturer", [address], chain_id=w3.eth.chain_id
+    )
+    return {"approved": False, "previously_approved": False, **prepared}
+
 
 @router.post("/admin/revoke-manufacturer")
 def revoke_manufacturer(
@@ -868,61 +897,61 @@ def revoke_manufacturer(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """Admin revokes a manufacturer's approval to register medicines and store batches."""
-    from ..blockchain.blockchain import load_deployed_contract, connect_to_ganache
-    from web3 import Web3
-    
-    # Check admin role
+    """Prepare an offline owner-signed revokeManufacturer transaction.
+
+    Owner-only on-chain: the routine backend NEVER signs this.
+    """
     if current_user.role != "Admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only Admin users can revoke manufacturers"
         )
-    
-    # Connect to Ganache and load contract
-    w3 = connect_to_ganache()
-    contract = load_deployed_contract(w3)
-    
-    # Check if currently approved
-    is_currently_approved = contract.functions.approvedManufacturers(
-        Web3.to_checksum_address(manufacturer_address)
-    ).call()
-    
-    if not is_currently_approved:
+
+    from ..blockchain.blockchain import connect_to_sepolia, load_deployed_contract
+    from ..blockchain.wallet import normalize_address
+    from ..services.chain_operations import prepare_owner_operation
+
+    try:
+        address = normalize_address(manufacturer_address)
+    except (ValueError, RuntimeError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid manufacturer wallet address."
+        )
+
+    w3 = connect_to_sepolia()
+    contract = load_deployed_contract(w3, allow_mock=False)
+
+    if not contract.functions.approvedManufacturers(address).call():
         return {
             "revoked": False,
-            "message": f"Manufacturer {manufacturer_address} is not currently approved",
-            "previously_revoked": True
+            "previously_revoked": True,
+            "message": f"Manufacturer {address} is not currently approved",
         }
-    
-    # Send revoke transaction from owner/deployer
-    deployer_address = w3.eth.accounts[0]
-    revoke_tx = contract.functions.revokeManufacturer(
-        Web3.to_checksum_address(manufacturer_address)
-    ).build_transaction({
-        "from": Web3.to_checksum_address(deployer_address),
-        "nonce": w3.eth.get_transaction_count(Web3.to_checksum_address(deployer_address)),
-        "gas": 100000,
-        "gasPrice": w3.eth.gas_price,
-        "chainId": w3.eth.chain_id,
-    })
-    revoke_tx_hash = w3.eth.send_transaction(revoke_tx)
-    
-    # Wait for receipt
-    receipt = w3.eth.wait_for_transaction_receipt(revoke_tx_hash, timeout=120)
-    
-    # Verify revocation
-    is_now_revoked = contract.functions.approvedManufacturers(
-        Web3.to_checksum_address(manufacturer_address)
-    ).call()
-    
-    return {
-        "revoked": is_now_revoked,
-        "transaction_hash": w3.to_hex(revoke_tx_hash),
-        "block_number": receipt["blockNumber"],
-        "gas_used": receipt["gasUsed"],
-        "previously_revoked": False
-    }
+
+    prepared = prepare_owner_operation(
+        contract, "revokeManufacturer", [address], chain_id=w3.eth.chain_id
+    )
+    return {"revoked": False, "previously_revoked": False, **prepared}
+
+
+@router.post("/admin/owner-operation-receipt")
+def owner_operation_receipt(
+    tx_hash: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Confirm an offline owner operation by its transaction receipt (Admin only)."""
+    if current_user.role != "Admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Admin users can confirm owner operations"
+        )
+    from ..blockchain.blockchain import connect_to_sepolia
+    from ..services.chain_operations import confirm_owner_receipt
+
+    w3 = connect_to_sepolia()
+    return confirm_owner_receipt(w3, tx_hash)
 
 batch_router = APIRouter(prefix="/batch", tags=["Batch"])
 

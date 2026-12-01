@@ -169,14 +169,36 @@ def create_medicine(
     db.refresh(db_medicine)
 
     # REAL Blockchain registration: call SupplyChain.registerMedicine()
-    from ..blockchain.blockchain import register_medicine
+    # Production (Sepolia) path enforces verified wallet + on-chain manufacturer
+    # approval and uses the DB-backed idempotent sender. Development falls back
+    # to the legacy Ganache unlocked-account path.
+    from ..blockchain.signer import require_configured_signer, SignerConfigurationError
     try:
-        reg_result = register_medicine(
-            _code=medicine_in.code,
-            _name=medicine_in.name,
-            _description=medicine_in.description,
-            from_private_key=None  # Ganache unlocked account
+        signer = require_configured_signer()
+    except SignerConfigurationError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="BLOCKCHAIN_SIGNER_NOT_CONFIGURED: routine signer is required in production.",
         )
+    try:
+        if signer is not None:
+            from ..blockchain.blockchain import connect_to_sepolia, load_deployed_contract
+            from ..services.chain_operations import register_medicine as register_medicine_op, to_receipt
+            w3 = connect_to_sepolia()
+            contract = load_deployed_contract(w3, allow_mock=False)
+            result = register_medicine_op(
+                db, w3, contract, signer, current_user,
+                medicine_in.code, medicine_in.name, medicine_in.description,
+            )
+            reg_result = to_receipt(result, signer.address, contract.address)
+        else:
+            from ..blockchain.blockchain import register_medicine
+            reg_result = register_medicine(
+                _code=medicine_in.code,
+                _name=medicine_in.name,
+                _description=medicine_in.description,
+                from_private_key=None  # Ganache unlocked account
+            )
         if reg_result["status"] != "success":
             raise RuntimeError(f"Blockchain registration failed: {reg_result.get('status', 'unknown')}")
 

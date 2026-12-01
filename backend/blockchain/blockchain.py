@@ -4,6 +4,11 @@ from dotenv import load_dotenv
 
 from .contract import load_contract
 from .wallet import BlockchainWallet
+from .networks import (
+    SEPOLIA_CHAIN_ID,
+    redact_rpc_url,
+    sepolia_rpc_url,
+)
 # NOTE: BlockchainTransaction is imported lazily inside record_transaction_hash()
 # to avoid a circular import at module load time when the backend is run as package.
 
@@ -111,15 +116,62 @@ def connect_to_ganache(rpc_url: str = None) -> any:
     Returns a Web3 instance if successful, otherwise raises an error.
 
     Ganache is expected to be running at http://127.0.0.1:8545 with chain ID 1337.
+
+    DEVELOPMENT ONLY. Never used as a production fallback.
     """
     # Use the new configurable function with Ganache defaults
     return connect_to_blockchain(rpc_url, expected_chain_id=1337)
 
 
+def connect_to_sepolia(rpc_url: str = None) -> any:
+    """
+    Connect to the Sepolia public testnet with strict chain-id validation.
+
+    - Requires BLOCKCHAIN_RPC_URL (no Ganache fallback in production).
+    - Enforces chain id 11155111.
+    - Logs only a redacted RPC URL (never credentials).
+
+    Returns a Web3 instance. Raises on misconfiguration or chain mismatch.
+    """
+    url = rpc_url or sepolia_rpc_url()
+    if not url:
+        raise RuntimeError("Sepolia RPC URL is not configured (set BLOCKCHAIN_RPC_URL)")
+    if not WEB3_AVAILABLE:
+        raise ImportError(f"Web3 library not available. Cannot connect to Sepolia at {redact_rpc_url(url)}")
+
+    w3 = Web3(Web3.HTTPProvider(url))
+    if not w3.is_connected():
+        raise ConnectionError(f"Sepolia RPC at {redact_rpc_url(url)} is not reachable")
+
+    chain_id = w3.eth.chain_id
+    if chain_id != SEPOLIA_CHAIN_ID:
+        raise ValueError(
+            f"Sepolia chain ID mismatch: connected {chain_id}, expected {SEPOLIA_CHAIN_ID}"
+        )
+    logger.info("Connected to Sepolia (chain ID %s) via %s", chain_id, redact_rpc_url(url))
+    return w3
+
+
+def validate_contract_bytecode(w3: any, address: str) -> bytes:
+    """Return the deployed bytecode at ``address`` or raise if none exists."""
+    from .contract import assert_contract_has_code
+
+    return assert_contract_has_code(w3, address)
+
+
 def load_deployed_contract(w3: any = None, address: str = None, allow_mock: bool = False) -> any:
     """
     Load the deployed smart contract on the blockchain.
+
+    Production safety: in production (``ENVIRONMENT=production`` /
+    ``BLOCKCHAIN_PRODUCTION_MODE=true``) ``allow_mock`` is forced to False so a
+    missing/invalid deployment raises a clear configuration error instead of
+    silently returning a mock. Never falls back to Ganache.
     """
+    from .networks import is_production_mode
+
+    if is_production_mode():
+        allow_mock = False
     if w3 is None:
         w3 = connect_to_blockchain()
     return load_contract(w3, address, allow_mock=allow_mock)

@@ -31,6 +31,8 @@ from .routes import (
     tracking_router,
     ml_router,
     analytics_router,
+    wallet_router,
+    chain_operations_router,
 )
 
 # Initialize database tables
@@ -124,6 +126,8 @@ app.include_router(batch_transfers_router, prefix=api_prefix)
 app.include_router(tracking_router, prefix=api_prefix)
 app.include_router(ml_router, prefix=api_prefix)
 app.include_router(analytics_router, prefix=api_prefix)
+app.include_router(wallet_router, prefix=api_prefix)
+app.include_router(chain_operations_router, prefix=api_prefix)
 
 
 @app.get("/")

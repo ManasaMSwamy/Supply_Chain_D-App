@@ -442,6 +442,23 @@ SUPPLY_CHAIN_ABI = [
     }
 ]
 
+def assert_contract_has_code(w3: any, contract_address: str) -> bytes:
+    """
+    Verify that ``contract_address`` has deployed bytecode on the connected chain.
+
+    Returns the bytecode. Raises RuntimeError when there is no code, which
+    prevents the application from ever treating an empty address as a live
+    contract (a required guard for production verification).
+    """
+    if w3 is None:
+        raise RuntimeError("Web3 is not available - cannot validate contract bytecode")
+    checksum_address = w3.to_checksum_address(contract_address)
+    code = w3.eth.get_code(checksum_address)
+    if not code:
+        raise RuntimeError(f"No contract bytecode deployed at {checksum_address}")
+    return code
+
+
 def load_contract(w3: any, contract_address: str = None, allow_mock: bool = False) -> any:
     """
     Load the deployed smart contract instance.

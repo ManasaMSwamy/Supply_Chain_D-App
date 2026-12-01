@@ -45,7 +45,12 @@ class BatchBlockchainRegistrationEvent(Base):
         Index("ix_bbre_correlation", "correlation_id"),
         Index("ix_bbre_state_occurred", "state", "occurred_at"),
         Index("ix_bbre_event_type", "event_type", "occurred_at"),
-        {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        # Stage 10: do NOT force a charset/collation here. The child
+        # `batch_id` FK must inherit the SAME charset/collation as the parent
+        # `batches.id` (the DB/table default). Forcing utf8mb4_unicode_ci while
+        # the parent uses the MySQL 8 default (utf8mb4_0900_ai_ci) caused
+        # MySQL error 3780. Engine is still pinned to InnoDB.
+        {"mysql_engine": "InnoDB"},
     )
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))

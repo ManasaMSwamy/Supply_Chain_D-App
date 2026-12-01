@@ -18,6 +18,8 @@ from .batch_transfers import router as batch_transfers_router
 from .tracking import router as tracking_router
 from .ml_router import router as ml_router
 from .analytics import router as analytics_router
+from .wallet import router as wallet_router
+from .chain_operations import router as chain_operations_router
 
 __all__ = [
     "auth_router",
@@ -41,4 +43,6 @@ __all__ = [
     "tracking_router",
     "ml_router",
     "analytics_router",
+    "wallet_router",
+    "chain_operations_router",
 ]

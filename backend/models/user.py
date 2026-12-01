@@ -39,6 +39,12 @@ class User(Base):
     operating_region = Column(String(255), nullable=True)
     department = Column(String(255), nullable=True)
 
+    # Stage 2: verified self-custody wallet binding. The address is only ever
+    # written after a successful cryptographic ownership proof (see
+    # routes/wallet.py); it is never trusted from the client directly.
+    blockchain_address = Column(String(42), nullable=True, index=True)
+    blockchain_address_verified_at = Column(DateTime, nullable=True)
+
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
