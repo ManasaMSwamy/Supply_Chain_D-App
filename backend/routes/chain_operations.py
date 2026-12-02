@@ -163,6 +163,39 @@ def deploy_prepare(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
+@router.get("/rpc-status")
+def rpc_status(
+    current_user: User = Depends(get_current_user),
+):
+    """Read-only diagnostic: verify Sepolia RPC connectivity and chain ID.
+
+    Returns only connection status, chain ID, and network name. Never exposes
+    the RPC URL, API key, credentials, or exception details.
+    """
+    from ..blockchain.blockchain import connect_to_sepolia
+
+    try:
+        w3 = connect_to_sepolia()
+        chain_id = int(w3.eth.chain_id)
+        if chain_id != SEPOLIA_CHAIN_ID:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Blockchain RPC is unavailable.",
+            )
+        return {
+            "connected": True,
+            "chain_id": chain_id,
+            "network": "sepolia",
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Blockchain RPC is unavailable.",
+        )
+
+
 @router.post("/verify-deployment")
 def verify_deployment(
     payload: VerifyDeploymentRequest,
