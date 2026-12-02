@@ -25,6 +25,10 @@ PINATA_SECRET_API_KEY = os.getenv("PINATA_SECRET_API_KEY")
 # Accepts hostname (e.g., "gateway.pinata.cloud") or full URL
 PINATA_GATEWAY = os.getenv("PINATA_GATEWAY", "").strip()
 
+# Diagnostic: record whether Pinata credentials are present (never log key values)
+logger.info(f"Pinata API key configured: {bool(PINATA_API_KEY)}")
+logger.info(f"Pinata secret API key configured: {bool(PINATA_SECRET_API_KEY)}")
+
 
 def _normalize_gateway_url(gateway: str) -> str:
     """
@@ -67,6 +71,20 @@ def _sanitize_gateway_label(gateway: str) -> str:
     return hostname if hostname else "Pinata gateway"
 
 
+def _truncate_response_body(text: Optional[str], max_chars: int = 300) -> str:
+    """
+    Return a safe, truncated representation of a response body for diagnostic logging.
+    Never returns more than max_chars characters; collapses whitespace to single lines.
+    Never exposes secret values.
+    """
+    if text is None:
+        return "<no body>"
+    safe = " ".join(str(text).split())
+    if len(safe) > max_chars:
+        return safe[:max_chars] + "..."
+    return safe
+
+
 def upload_json(data: dict) -> str:
     """
     Upload a JSON object to IPFS.
@@ -98,13 +116,18 @@ def upload_json(data: dict) -> str:
                 "Content-Type": "application/json"
             }
             response = requests.post(url, json={"pinataContent": data}, headers=headers, timeout=10)
+            status_code = response.status_code
+            logger.info(f"Pinata JSON upload HTTP status: {status_code}")
             if response.status_code == 200:
                 cid = response.json().get("IpfsHash")
                 if cid:
                     logger.info(f"Successfully uploaded JSON to Pinata. CID: {cid}")
                     return cid
-        except Exception:
-            logger.warning("Pinata IPFS upload failed")
+            # Non-200 response from Pinata: log sanitized, truncated body
+            error_body = _truncate_response_body(response.text)
+            logger.warning(f"Pinata JSON upload returned HTTP {status_code}; body: {error_body}")
+        except Exception as e:
+            logger.warning(f"Pinata JSON upload request error: {type(e).__name__}")
 
     raise RuntimeError(
         "IPFS is unavailable. Ensure the local IPFS daemon is running at "
@@ -143,13 +166,18 @@ def upload_report(file_bytes: bytes, filename: str) -> str:
                 'file': (filename, file_bytes)
             }
             response = requests.post(url, files=files, headers=headers, timeout=15)
+            status_code = response.status_code
+            logger.info(f"Pinata file upload HTTP status: {status_code}")
             if response.status_code == 200:
                 cid = response.json().get("IpfsHash")
                 if cid:
                     logger.info(f"Successfully uploaded report {filename} to Pinata. CID: {cid}")
                     return cid
-        except Exception:
-            logger.warning("Pinata IPFS report upload failed")
+            # Non-200 response from Pinata: log sanitized, truncated body
+            error_body = _truncate_response_body(response.text)
+            logger.warning(f"Pinata file upload returned HTTP {status_code}; body: {error_body}")
+        except Exception as e:
+            logger.warning(f"Pinata file upload request error: {type(e).__name__}")
 
     raise RuntimeError(
         "IPFS is unavailable. Ensure the local IPFS daemon is running at "

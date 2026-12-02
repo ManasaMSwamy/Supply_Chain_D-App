@@ -8,6 +8,7 @@ import sys
 import json
 import logging
 import importlib.util
+import requests
 from pathlib import Path
 from unittest.mock import MagicMock
 import pytest
@@ -214,6 +215,131 @@ class TestUploadJson:
         keys = list(parsed.keys())
         assert keys == sorted(keys)  # Should be alphabetically sorted
 
+    def test_upload_json_pinata_200_logs_status(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_pinata_response = MagicMock()
+        mock_pinata_response.status_code = 200
+        mock_pinata_response.json.return_value = {"IpfsHash": "QmPinataJSON456"}
+        mock_requests.post.side_effect = [mock_local_response, mock_pinata_response]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        result = module.upload_json({"test": "data"})
+        assert result == "QmPinataJSON456"
+        assert any("Pinata JSON upload HTTP status: 200" in r.getMessage() for r in caplog.records)
+        assert any("Successfully uploaded JSON to Pinata" in r.getMessage() for r in caplog.records)
+
+    def test_upload_json_pinata_401_logs_status_and_body(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_pinata_response = MagicMock()
+        mock_pinata_response.status_code = 401
+        mock_pinata_response.text = '{"error": "invalid API key"}'
+        mock_requests.post.side_effect = [mock_local_response, mock_pinata_response]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        try:
+            module.upload_json({"test": "data"})
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert any("Pinata JSON upload HTTP status: 401" in r.getMessage() for r in caplog.records)
+        assert any("invalid API key" in r.getMessage() for r in caplog.records)
+
+    def test_upload_json_pinata_403_logs_status_and_body(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_pinata_response = MagicMock()
+        mock_pinata_response.status_code = 403
+        mock_pinata_response.text = '{"error": "forbidden"}'
+        mock_requests.post.side_effect = [mock_local_response, mock_pinata_response]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        try:
+            module.upload_json({"test": "data"})
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert any("Pinata JSON upload HTTP status: 403" in r.getMessage() for r in caplog.records)
+
+    def test_upload_json_pinata_429_logs_status_and_body(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_pinata_response = MagicMock()
+        mock_pinata_response.status_code = 429
+        mock_pinata_response.text = '{"error": "rate limited"}'
+        mock_requests.post.side_effect = [mock_local_response, mock_pinata_response]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        try:
+            module.upload_json({"test": "data"})
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert any("Pinata JSON upload HTTP status: 429" in r.getMessage() for r in caplog.records)
+
+    def test_upload_json_pinata_timeout_logs_exception_class(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_requests.post.side_effect = [
+            mock_local_response,
+            requests.exceptions.Timeout("connection timed out"),
+        ]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        try:
+            module.upload_json({"test": "data"})
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert any(
+            "Pinata JSON upload request error: Timeout" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_upload_json_pinata_missing_credentials_skipped(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_requests.post.return_value = mock_local_response
+
+        module, _ = load_ipfs_module(mock_requests=mock_requests)
+        try:
+            module.upload_json({"test": "data"})
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        # Pinata block skipped: only the local call was made
+        assert mock_requests.post.call_count == 1
+        assert any("Pinata API key configured: False" in r.getMessage() for r in caplog.records)
+        assert any("Pinata secret API key configured: False" in r.getMessage() for r in caplog.records)
+
 
 class TestUploadReport:
     """Tests for the upload_report function."""
@@ -314,6 +440,131 @@ class TestUploadReport:
             assert False, "Should have raised RuntimeError"
         except RuntimeError as e:
             assert "IPFS is unavailable" in str(e)
+
+
+class TestUploadReportPinataErrors:
+    """Tests for Pinata error handling in upload_report."""
+
+    def test_upload_report_pinata_200_logs_status(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_pinata_response = MagicMock()
+        mock_pinata_response.status_code = 200
+        mock_pinata_response.json.return_value = {"IpfsHash": "QmPinataReport789"}
+        mock_requests.post.side_effect = [mock_local_response, mock_pinata_response]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        result = module.upload_report(b"content", "report.pdf")
+        assert result == "QmPinataReport789"
+        assert any("Pinata file upload HTTP status: 200" in r.getMessage() for r in caplog.records)
+
+    def test_upload_report_pinata_401_logs_status_and_body(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_pinata_response = MagicMock()
+        mock_pinata_response.status_code = 401
+        mock_pinata_response.text = '{"error": "invalid API key"}'
+        mock_requests.post.side_effect = [mock_local_response, mock_pinata_response]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        try:
+            module.upload_report(b"content", "report.pdf")
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert any("Pinata file upload HTTP status: 401" in r.getMessage() for r in caplog.records)
+
+    def test_upload_report_pinata_403_logs_status_and_body(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_pinata_response = MagicMock()
+        mock_pinata_response.status_code = 403
+        mock_pinata_response.text = '{"error": "forbidden"}'
+        mock_requests.post.side_effect = [mock_local_response, mock_pinata_response]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        try:
+            module.upload_report(b"content", "report.pdf")
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert any("Pinata file upload HTTP status: 403" in r.getMessage() for r in caplog.records)
+
+    def test_upload_report_pinata_429_logs_status_and_body(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_pinata_response = MagicMock()
+        mock_pinata_response.status_code = 429
+        mock_pinata_response.text = '{"error": "rate limited"}'
+        mock_requests.post.side_effect = [mock_local_response, mock_pinata_response]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        try:
+            module.upload_report(b"content", "report.pdf")
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert any("Pinata file upload HTTP status: 429" in r.getMessage() for r in caplog.records)
+
+    def test_upload_report_pinata_timeout_logs_exception_class(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_requests.post.side_effect = [
+            mock_local_response,
+            requests.exceptions.Timeout("connection timed out"),
+        ]
+
+        module, _ = load_ipfs_module(
+            mock_requests=mock_requests,
+            env_vars={'PINATA_API_KEY': 'key', 'PINATA_SECRET_API_KEY': 'secret'}
+        )
+        try:
+            module.upload_report(b"content", "report.pdf")
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert any(
+            "Pinata file upload request error: Timeout" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_upload_report_pinata_missing_credentials_skipped(self, load_ipfs_module, caplog):
+        caplog.set_level(logging.INFO, logger="ipfs_service")
+        mock_requests = MagicMock()
+        mock_local_response = MagicMock()
+        mock_local_response.status_code = 500
+        mock_requests.post.return_value = mock_local_response
+
+        module, _ = load_ipfs_module(mock_requests=mock_requests)
+        try:
+            module.upload_report(b"content", "report.pdf")
+            assert False, "Should have raised RuntimeError"
+        except RuntimeError:
+            pass
+        assert mock_requests.post.call_count == 1
+        assert any("Pinata API key configured: False" in r.getMessage() for r in caplog.records)
 
 
 class TestUploadFile:
