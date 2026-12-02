@@ -1764,6 +1764,91 @@ if (res.ok) {
     }
   };
 
+  // Auto-select the live target batch (BAT-SDG-2026-0012) once batches load,
+  // but never override a manual selection (only fills an empty selection).
+  useEffect(() => {
+    if (!selectedBatchId && batches.length > 0) {
+      const target = batches.find((b: any) => b.batch_number === "BAT-SDG-2026-0012");
+      if (target) setSelectedBatchId(target.id);
+    }
+  }, [batches, selectedBatchId]);
+
+  // Poll telemetry for the selected batch: fetch immediately, then every 10s.
+  // A single in-flight request is enforced; the request is aborted and the
+  // interval cleared on unmount or when the selected batch changes.
+  const telemetryInFlight = useRef(false);
+  useEffect(() => {
+    if (!token || !selectedBatchId) return;
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const load = async () => {
+      if (telemetryInFlight.current) return; // prevent overlapping requests
+      telemetryInFlight.current = true;
+      try {
+        const res = await fetch(`/api/telemetry/${selectedBatchId}`, {
+          headers: { "Authorization": `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        if (!res.ok) return; // 401/expired/empty handled by keeping last known data
+        const data = await res.json();
+        if (!cancelled && Array.isArray(data) && data.length > 0) {
+          // Only replace history on a valid, non-empty array; an empty array
+          // must NOT erase the last known telemetry.
+          setTelemetryHistory(data);
+        }
+      } catch {
+        // Aborted on cleanup or network error → ignore, keep last known data.
+      } finally {
+        telemetryInFlight.current = false;
+      }
+    };
+
+    load(); // immediate fetch on selection
+    const id = setInterval(load, 10000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      controller.abort();
+      telemetryInFlight.current = false;
+    };
+  }, [token, selectedBatchId]);
+
+  // Force the LIVE/STALE/NO DATA status to recompute every 10s even when
+  // telemetry requests fail or return empty (no state change from the fetch).
+  const [, setTelemetryTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTelemetryTick((n) => n + 1), 10000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Newest record by parsed timestamp (do not assume index 0). Invalid or
+  // future timestamps are treated as "no valid data".
+  const latestTelemetry = (() => {
+    let newest: TelemetryReading | null = null;
+    let newestMs = -Infinity;
+    for (const t of telemetryHistory) {
+      const ms = t?.timestamp ? new Date(t.timestamp).getTime() : NaN;
+      if (!Number.isNaN(ms) && ms > newestMs) {
+        newestMs = ms;
+        newest = t;
+      }
+    }
+    return newest;
+  })();
+  const telemetryAgeSeconds = (() => {
+    if (!latestTelemetry?.timestamp) return null;
+    const ms = new Date(latestTelemetry.timestamp).getTime();
+    if (Number.isNaN(ms)) return null;
+    return (Date.now() - ms) / 1000;
+  })();
+  const telemetryStatus: "LIVE" | "STALE" | "NO DATA" =
+    telemetryAgeSeconds === null || telemetryAgeSeconds < 0
+      ? "NO DATA"
+      : telemetryAgeSeconds <= 120
+        ? "LIVE"
+        : "STALE";
+
   // Action: Ingest new physical IoT telemetry reading
   const handleIngestTelemetry = async (e: FormEvent) => {
     e.preventDefault();
@@ -5595,6 +5680,16 @@ aiSuggestions: (typeof aiSuggestions !== "undefined" ? aiSuggestions : []),
                                 <Activity className="w-4 h-4 text-emerald-400" />
                                 Real-Time IoT Telemetry Stream
                               </h4>
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${telemetryStatus === "LIVE" ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : telemetryStatus === "STALE" ? "bg-amber-500/10 text-amber-400 border-amber-500/30" : "bg-slate-500/10 text-slate-400 border-slate-500/30"}`}>
+                                  {telemetryStatus === "LIVE" ? "● LIVE DATA" : telemetryStatus === "STALE" ? "● STALE DATA" : "NO DATA"}
+                                </span>
+                                {latestTelemetry?.timestamp && (
+                                  <span className="text-[8px] font-mono text-slate-500">
+                                    {latestTelemetry.device_id} · {new Date(latestTelemetry.timestamp).toLocaleString()}
+                                  </span>
+                                )}
+                              </div>
                               {distributorTelemetryForm.batch_id && (
                                 <span className="text-[10px] font-mono text-slate-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded">
                                   Selected: {batches.find(b => b.id === distributorTelemetryForm.batch_id)?.batch_number || "Lot"}
