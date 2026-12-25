@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -100,7 +101,34 @@ def _blockchain_status(batch: Batch, medicine: Medicine) -> dict[str, Any]:
     try:
         batch_data = contract.functions.getBatch(batch.id).call()
         is_verified = contract.functions.verifyBatch(batch.id).call()
-    except Exception:
+    except Exception as exc:
+        # Distinguish transport/infrastructure failures (UNAVAILABLE) from
+        # genuine contract reverts indicating a missing/unregistered batch (NOT FOUND).
+        try:
+            from web3.exceptions import ContractLogicError
+            import requests.exceptions as _req_exc
+        except ImportError:
+            ContractLogicError = type(None)
+            _req_exc = None
+
+        if isinstance(exc, ContractLogicError):
+            return {
+                "status": "NOT FOUND",
+                "detail": "Batch exists in the database but has not been registered on the deployed blockchain contract.",
+                "contract_address": contract.address,
+                "chain_id": w3.eth.chain_id,
+            }
+        if _req_exc is not None and isinstance(exc, _req_exc.RequestException):
+            reason = re.sub(r"https?://[^\s]+", "<rpc-url>", str(exc)).strip()
+            reason = reason or "Blockchain RPC transport failure."
+            return {"status": "UNAVAILABLE", "detail": f"Blockchain verification unavailable: {reason}"}
+        # For any other exception, check if it looks like a transport failure
+        exc_name = type(exc).__name__.lower()
+        if any(kw in exc_name for kw in ("connection", "timeout", "http", "request")):
+            reason = re.sub(r"https?://[^\s]+", "<rpc-url>", str(exc)).strip()
+            reason = reason or "Blockchain RPC transport failure."
+            return {"status": "UNAVAILABLE", "detail": f"Blockchain verification unavailable: {reason}"}
+        # Default: treat as contract revert (NOT FOUND) for backward compatibility
         return {
             "status": "NOT FOUND",
             "detail": "Batch exists in the database but has not been registered on the deployed blockchain contract.",
@@ -203,47 +231,68 @@ def verify_medicine(batch_id: str, db: Session = Depends(get_db)):
     sepolia_tx_hash = stored_tx_hash if (is_sepolia and blockchain["status"] == "VERIFIED") else None
     legacy_tx_hash = stored_tx_hash if not is_sepolia else None
 
-    # Compute telemetry summary for the batch
-    all_telemetries = (
+    # Compute telemetry summary using SQL aggregates
+    breach_condition = or_(
+        Telemetry.temperature < medicine.min_temp,
+        Telemetry.temperature > medicine.max_temp,
+        Telemetry.humidity < medicine.min_humidity,
+        Telemetry.humidity > medicine.max_humidity,
+    )
+
+    total_readings = (
+        db.query(func.count(Telemetry.id))
+        .filter(Telemetry.batch_id == batch.id)
+        .scalar()
+    ) or 0
+
+    violation_count = (
+        db.query(func.count(Telemetry.id))
+        .filter(Telemetry.batch_id == batch.id)
+        .filter(breach_condition)
+        .scalar()
+    ) or 0
+
+    temp_range = (
+        db.query(func.min(Telemetry.temperature), func.max(Telemetry.temperature))
+        .filter(Telemetry.batch_id == batch.id)
+        .first()
+    )
+    temperature_range = {
+        "min": temp_range[0] if temp_range and temp_range[0] is not None else None,
+        "max": temp_range[1] if temp_range and temp_range[1] is not None else None,
+    }
+
+    hum_range = (
+        db.query(func.min(Telemetry.humidity), func.max(Telemetry.humidity))
+        .filter(Telemetry.batch_id == batch.id)
+        .first()
+    )
+    humidity_range = {
+        "min": hum_range[0] if hum_range and hum_range[0] is not None else None,
+        "max": hum_range[1] if hum_range and hum_range[1] is not None else None,
+    }
+
+    latest_violation_row = (
         db.query(Telemetry)
         .filter(Telemetry.batch_id == batch.id)
-        .order_by(Telemetry.timestamp.asc())
-        .all()
+        .filter(breach_condition)
+        .order_by(Telemetry.timestamp.desc(), Telemetry.created_at.desc(), Telemetry.id.desc())
+        .first()
     )
-    violation_count = 0
     latest_violation = None
-    temp_values = []
-    hum_values = []
-
-    for t in all_telemetries:
-        if t.temperature is not None:
-            temp_values.append(t.temperature)
-        if t.humidity is not None:
-            hum_values.append(t.humidity)
-        if medicine:
-            temp_breach = t.temperature < medicine.min_temp or t.temperature > medicine.max_temp
-            hum_breach = t.humidity < medicine.min_humidity or t.humidity > medicine.max_humidity
-            if temp_breach or hum_breach:
-                violation_count += 1
-                if latest_violation is None or (t.timestamp and t.timestamp > latest_violation["timestamp"]):
-                    latest_violation = {
-                        "timestamp": t.timestamp,
-                        "temperature": t.temperature,
-                        "humidity": t.humidity,
-                        "device_id": t.device_id,
-                    }
+    if latest_violation_row is not None:
+        latest_violation = {
+            "timestamp": latest_violation_row.timestamp,
+            "temperature": latest_violation_row.temperature,
+            "humidity": latest_violation_row.humidity,
+            "device_id": latest_violation_row.device_id,
+        }
 
     telemetry_summary = {
-        "total_readings": len(all_telemetries),
+        "total_readings": total_readings,
         "violation_count": violation_count,
-        "temperature_range": {
-            "min": min(temp_values) if temp_values else None,
-            "max": max(temp_values) if temp_values else None,
-        },
-        "humidity_range": {
-            "min": min(hum_values) if hum_values else None,
-            "max": max(hum_values) if hum_values else None,
-        },
+        "temperature_range": temperature_range,
+        "humidity_range": humidity_range,
         "latest_violation": latest_violation,
     }
 

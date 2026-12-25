@@ -44,7 +44,7 @@ def run_migration():
         print("[SKIP] batch_transfers table already exists.")
 
     with engine.begin() as connection:
-        existing_indexes = {row[0] for row in connection.execute(text("SHOW INDEX FROM batch_transfers WHERE Key_name != 'PRIMARY'")).fetchall()}
+        existing_indexes = {row[2] for row in connection.execute(text("SHOW INDEX FROM batch_transfers WHERE Key_name != 'PRIMARY'")).fetchall()}
         if "idx_batch_transfers_batch_id" not in existing_indexes:
             print("[ADD] Adding index on batch_id...")
             connection.execute(
