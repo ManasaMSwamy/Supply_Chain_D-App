@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -195,7 +195,12 @@ def get_batch_tracking(
             detail="Tracking is not available for your role",
         )
 
-    batch = db.query(Batch).filter(Batch.id == batch_id).first()
+    batch = (
+        db.query(Batch)
+        .options(joinedload(Batch.current_owner), joinedload(Batch.manufacturer))
+        .filter(Batch.id == batch_id)
+        .first()
+    )
     if not batch:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
 
@@ -207,6 +212,7 @@ def get_batch_tracking(
 
     transfers = (
         db.query(BatchTransfer)
+        .options(joinedload(BatchTransfer.sender), joinedload(BatchTransfer.receiver))
         .filter(BatchTransfer.batch_id == batch_id)
         .order_by(BatchTransfer.dispatched_at.asc(), BatchTransfer.created_at.asc(), BatchTransfer.id.asc())
         .offset(offset)
