@@ -1,6 +1,8 @@
 import datetime
+import logging
+import time
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import List, Dict, Any
@@ -12,6 +14,7 @@ from ..services.iot_service import IoTService
 from ..auth.dependencies import get_current_user
 
 router = APIRouter(prefix="/telemetry", tags=["IoT Telemetry"])
+logger = logging.getLogger("telemetry")
 
 
 def _utc_iso(timestamp: datetime.datetime | None) -> str | None:
@@ -185,6 +188,8 @@ def get_latest_telemetry_for_all_batches(
 @router.get("/{batch_id}", response_model=List[TelemetryResponse])
 def get_telemetry_for_batch(
     batch_id: str,
+    limit: int = Query(500, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -204,6 +209,13 @@ def get_telemetry_for_batch(
             detail="You do not have access to this batch."
         )
     
-    return db.query(Telemetry).filter(Telemetry.batch_id == batch_id).order_by(Telemetry.timestamp.desc()).all()
+    start = time.monotonic()
+    rows = db.query(Telemetry).filter(Telemetry.batch_id == batch_id).order_by(Telemetry.timestamp.desc()).offset(offset).limit(limit).all()
+    elapsed = time.monotonic() - start
+    logger.info(
+        f"telemetry batch={batch_id} user={current_user.username} role={current_user.role} "
+        f"limit={limit} offset={offset} returned_count={len(rows)} duration_ms={elapsed * 1000:.1f}"
+    )
+    return rows
 
 # force reload

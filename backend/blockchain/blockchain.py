@@ -96,7 +96,7 @@ def connect_to_blockchain(rpc_url: str = None, expected_chain_id: int = None) ->
         raise ImportError(f"Web3 library not available. Cannot connect to blockchain at {url}")
 
     try:
-        w3 = Web3(Web3.HTTPProvider(url))
+        w3 = Web3(Web3.HTTPProvider(url, request_kwargs={"timeout": (5, 15)}))
         if not w3.is_connected():
             raise ConnectionError(f"Blockchain RPC at {url} is not reachable")
 
@@ -139,7 +139,7 @@ def connect_to_sepolia(rpc_url: str = None) -> any:
     if not WEB3_AVAILABLE:
         raise ImportError(f"Web3 library not available. Cannot connect to Sepolia at {redact_rpc_url(url)}")
 
-    w3 = Web3(Web3.HTTPProvider(url))
+    w3 = Web3(Web3.HTTPProvider(url, request_kwargs={"timeout": (5, 15)}))
     if not w3.is_connected():
         raise ConnectionError(f"Sepolia RPC at {redact_rpc_url(url)} is not reachable")
 

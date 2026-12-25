@@ -1,3 +1,4 @@
+from .redistribution_suggestion import RedistributionSuggestion
 from .user import User
 from .medicine import Medicine
 from .batch import Batch
@@ -5,7 +6,6 @@ from .telemetry import Telemetry
 from .alert import Alert
 from .audit_log import AuditLog
 from .blockchain_transaction import BlockchainTransaction
-from .redistribution_suggestion import RedistributionSuggestion
 from .redistribution_request import RedistributionRequest
 from .iot_device import IoTDevice
 from .dose_usage import DoseUsage

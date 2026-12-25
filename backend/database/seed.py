@@ -25,6 +25,7 @@ EXISTING DEVELOPMENT DATABASE NOTE:
     batches (BAT-INS-2026-001, BAT-AMX-2026-002) also remain intact.
 """
 
+import os
 import datetime
 import uuid
 from sqlalchemy.orm import Session
@@ -243,7 +244,11 @@ def seed_db(db: Session) -> None:
         print("[Seed] Database already has users. Skipping user seed.")
     else:
         print("[Seed] Fresh database detected. Seeding Admin account...")
-        admin_password = "AdminPassword123!"
+        admin_password = os.getenv("ADMIN_PASSWORD")
+        if not admin_password:
+            raise RuntimeError(
+                "ADMIN_PASSWORD environment variable is required to seed the initial admin account."
+            )
         admin = User(
             id=str(uuid.uuid4()),
             username="admin_user",

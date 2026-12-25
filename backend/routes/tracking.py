@@ -1,8 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from datetime import datetime, timezone
 from typing import Any, Optional
+import logging
+import time
 
 from ..database import get_db
 from ..models import Batch, Medicine, User, BatchTransfer, Telemetry
@@ -10,6 +12,8 @@ from ..schemas import BatchResponse
 from ..auth.dependencies import get_current_user
 
 router = APIRouter(prefix="/tracking", tags=["Tracking"])
+
+logger = logging.getLogger("tracking")
 
 
 def _utc_iso(timestamp: datetime | None) -> str | None:
@@ -180,6 +184,8 @@ def list_trackable_batches(
 @router.get("/{batch_id}", response_model=dict[str, Any])
 def get_batch_tracking(
     batch_id: str,
+    limit: int = Query(500, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -202,19 +208,38 @@ def get_batch_tracking(
     transfers = (
         db.query(BatchTransfer)
         .filter(BatchTransfer.batch_id == batch_id)
-        .order_by(BatchTransfer.dispatched_at.asc(), BatchTransfer.created_at.asc())
+        .order_by(BatchTransfer.dispatched_at.asc(), BatchTransfer.created_at.asc(), BatchTransfer.id.asc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
     telemetries = (
         db.query(Telemetry)
         .filter(Telemetry.batch_id == batch_id)
-        .order_by(Telemetry.timestamp.asc())
+        .order_by(Telemetry.timestamp.asc(), Telemetry.created_at.asc(), Telemetry.id.asc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
-    latest_telemetry = _latest_telemetry(batch)
-    latest_transfer = _latest_transfer(batch)
+    # Genuine latest telemetry (independent of paginated slice)
+    latest_telemetry = (
+        db.query(Telemetry)
+        .filter(Telemetry.batch_id == batch_id)
+        .order_by(Telemetry.timestamp.desc(), Telemetry.created_at.desc(), Telemetry.id.desc())
+        .first()
+    )
+
+    # Genuine latest transfer (independent of paginated slice)
+    latest_transfer = (
+        db.query(BatchTransfer)
+        .filter(BatchTransfer.batch_id == batch_id)
+        .order_by(BatchTransfer.dispatched_at.desc(), BatchTransfer.created_at.desc(), BatchTransfer.id.desc())
+        .first()
+    )
+
+    start = time.monotonic()
 
     temp = latest_telemetry.temperature if latest_telemetry else None
     hum = latest_telemetry.humidity if latest_telemetry else None
@@ -270,6 +295,13 @@ def get_batch_tracking(
             "blockchain_tx_hash": tr.blockchain_tx_hash,
         })
 
+    elapsed = time.monotonic() - start
+    logger.info(
+        f"tracking batch={batch_id} user={current_user.username} role={current_user.role} "
+        f"limit={limit} offset={offset} telemetry_count={len(telemetries)} "
+        f"transfer_count={len(transfers)} duration_ms={elapsed * 1000:.1f}"
+    )
+
     return {
         "batch_id": batch.id,
         "batch_number": batch.batch_number,
@@ -294,7 +326,7 @@ def get_batch_tracking(
         "allowed_humidity": f"{medicine.min_humidity}-{medicine.max_humidity} %" if medicine else "N/A",
         "telemetry_history": telemetry_history,
         "transfer_history": transfer_history,
-        "total_telemetry_readings": len(telemetries),
+        "total_telemetry_readings": db.query(func.count(Telemetry.id)).filter(Telemetry.batch_id == batch_id).scalar() or 0,
         "violation_count": len(violations),
         "latest_violation": latest_violation,
         "current_stage": latest_transfer.to_role if latest_transfer else "Manufacturer",

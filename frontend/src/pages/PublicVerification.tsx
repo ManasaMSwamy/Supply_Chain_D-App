@@ -373,6 +373,7 @@ export default function PublicVerification({ onBackToLogin }: PublicVerification
     } catch (err: any) {
       clearTimeout(timeoutId);
       if (err.name === "AbortError") {
+        setError("Verification timed out. The server did not respond within 20 seconds. Please try again.");
         return;
       }
       if (err.message === "BATCH_NOT_FOUND") {
